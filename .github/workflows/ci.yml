@@ -123,13 +123,13 @@ jobs:
         if: inputs.typecheck && hashFiles('pyproject.toml') != ''
         continue-on-error: true
         run: |
-          mapfile -t files < <(git diff --name-only --diff-filter=d "$BASE_SHA" HEAD -- '*.py' '*.pyi')
+          mapfile -t files < <(git -c core.quotepath=off diff --name-only --diff-filter=d "$BASE_SHA" HEAD -- '*.py' '*.pyi')
           [ "${#files[@]}" -gt 0 ] || exit 0
           # --follow-imports=silent: imported modules are read for types, but only the changed files report errors
           { uv run --frozen --with mypy==2.4.1 mypy --follow-imports=silent --ignore-missing-imports \
               --show-column-numbers --no-error-summary --no-pretty "${files[@]}" || true; } |
             reviewdog -efm='%f:%l:%c: error: %m' -name=mypy -reporter=github-pr-annotations \
-              -filter-mode=file -level=warning -diff="git diff $BASE_SHA HEAD"
+              -filter-mode=file -level=warning
 
       - name: tsc (changed files)
         if: inputs.typecheck && hashFiles('tsconfig.json') != ''
@@ -142,13 +142,14 @@ jobs:
           # tsc cannot check a subset of files, so it checks the project and reviewdog keeps the errors in changed files
           { npx --no-install tsc --noEmit --pretty false || true; } |
             reviewdog -efm='%f(%l\,%c): error TS%n: %m' -name=tsc -reporter=github-pr-annotations \
-              -filter-mode=file -level=warning -diff="git diff $BASE_SHA HEAD"
+              -filter-mode=file -level=warning
 
       - name: mutmut (changed files)
         if: inputs.mutation && inputs.tests && hashFiles('pyproject.toml') != '' && hashFiles('tests/**') != ''
         continue-on-error: true
         timeout-minutes: 15
         run: |
+          rm -f "$RUNNER_TEMP/mutmut.txt"
           python3 - <<'PY'
           import os, re, subprocess
           changed = subprocess.run(["git", "-c", "core.quotepath=off", "diff", "--name-only", "--diff-filter=d", os.environ["BASE_SHA"], "HEAD"],
@@ -168,8 +169,8 @@ jobs:
           # mutmut has no diff mode: run the mutants of the changed files; reviewdog then keeps the survivors on changed lines
           subprocess.run(mutmut + ["run"] + [m + ".*" for m in files])
           results = subprocess.run(mutmut + ["results"], capture_output=True, text=True).stdout
-          with open(os.path.join(os.environ["RUNNER_TEMP"], "mutants.txt"), "w") as out:
-              for name in re.findall(r"^\s*(\S+): survived", results, re.M):
+          with open(os.path.join(os.environ["RUNNER_TEMP"], "mutmut.txt"), "w") as out:
+              for name in re.findall(r"^\s*(\S+): (?:survived|no tests)", results, re.M):
                   mod = max((m for m in files if name.startswith(m + ".")), key=len, default=None)
                   shown = subprocess.run(mutmut + ["show", name], capture_output=True, text=True).stdout.splitlines()
                   old = next((l[1:] for l in shown if l.startswith("-") and not l.startswith("---")), None)
@@ -181,14 +182,16 @@ jobs:
                       if text == old:
                           out.write(f"{files[mod]}:{i}:1: tests still pass when this line becomes: {new.strip()}  (was: {old.strip()})\n")
           PY
+          [ -f "$RUNNER_TEMP/mutmut.txt" ] || exit 0
           reviewdog -efm='%f:%l:%c: %m' -name=mutmut -reporter=github-pr-annotations \
-            -filter-mode=added -level=warning -diff="git diff $BASE_SHA HEAD" < "$RUNNER_TEMP/mutants.txt"
+            -filter-mode=added -level=warning < "$RUNNER_TEMP/mutmut.txt"
 
       - name: stryker (changed files)
         if: inputs.mutation && inputs.tests && hashFiles('package.json') != ''
         continue-on-error: true
         timeout-minutes: 15
         run: |
+          rm -f "$RUNNER_TEMP/stryker.txt"
           python3 - <<'PY'
           import json, os, re, subprocess
           changed = subprocess.run(["git", "-c", "core.quotepath=off", "diff", "--name-only", "--diff-filter=d", os.environ["BASE_SHA"], "HEAD"],
@@ -196,7 +199,7 @@ jobs:
           code = re.compile(r"\.[cm]?[jt]sx?$")
           skip = re.compile(r"\.d\.ts$|\.(test|spec|config)\.|(^|/)(tests?|__tests__|e2e)/")
           files = [f for f in changed if code.search(f) and not skip.search(f)]
-          if not files:
+          if not files or "test" not in json.load(open("package.json")).get("scripts", {}):
               raise SystemExit
           if not os.path.isdir("node_modules"):
               subprocess.run(["npm", "ci"], check=True)
@@ -210,11 +213,12 @@ jobs:
           except FileNotFoundError:
               print("::warning title=stryker::Stryker produced no report, mutation check skipped")
               raise SystemExit
-          with open(os.path.join(os.environ["RUNNER_TEMP"], "mutants.txt"), "w") as out:
+          with open(os.path.join(os.environ["RUNNER_TEMP"], "stryker.txt"), "w") as out:
               for f, v in report["files"].items():
                   for m in v["mutants"]:
                       if m["status"] == "Survived":
                           out.write(f'{f}:{m["location"]["start"]["line"]}:1: tests still pass when this line is mutated ({m["mutatorName"]} -> {m.get("replacement", "").strip() or "removed"})\n')
           PY
+          [ -f "$RUNNER_TEMP/stryker.txt" ] || exit 0
           reviewdog -efm='%f:%l:%c: %m' -name=stryker -reporter=github-pr-annotations \
-            -filter-mode=added -level=warning -diff="git diff $BASE_SHA HEAD" < "$RUNNER_TEMP/mutants.txt"
+            -filter-mode=added -level=warning < "$RUNNER_TEMP/stryker.txt"

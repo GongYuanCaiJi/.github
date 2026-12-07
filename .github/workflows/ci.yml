@@ -16,6 +16,14 @@ on:
         description: Install dependencies and run the repo's tests (false when the repo runs its own test job)
         type: boolean
         default: true
+      typecheck:
+        description: Type-check the files a PR changes (mypy for Python, tsc for TypeScript); warnings only, never fails the job
+        type: boolean
+        default: true
+      mutation:
+        description: Mutation-test the lines a PR changes (mutmut for Python, Stryker for JS/TS); warnings only, never fails the job. Needs tests=true
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -77,3 +85,130 @@ jobs:
         run: |
           npm ci
           npm test --if-present
+
+      # Warn-only checks on the code a PR changes. They annotate the PR (Files
+      # changed tab and the checks page) and never fail the job: every step is
+      # continue-on-error and the scripts exit 0 on findings.
+      - name: changed lines
+        continue-on-error: true
+        if: github.event_name == 'pull_request' && (inputs.typecheck || inputs.mutation)
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          python3 - <<'PY'
+          import json, os, re, subprocess
+          diff = subprocess.run(
+              ["git", "-c", "core.quotepath=off", "diff", "-U0", "--diff-filter=d", os.environ["BASE_SHA"], "HEAD"],
+              capture_output=True, text=True, check=True).stdout
+          files, cur = {}, None
+          for line in diff.splitlines():
+              if line.startswith("+++ "):
+                  cur = line[6:] if line.startswith("+++ b/") else None
+                  if cur:
+                      files[cur] = []
+              elif line.startswith("@@") and cur:
+                  m = re.match(r"@@ -\S+ \+(\d+)(?:,(\d+))? @@", line)
+                  n = int(m.group(2) or 1)
+                  if n:
+                      files[cur].append([int(m.group(1)), int(m.group(1)) + n - 1])
+          tmp = os.environ["RUNNER_TEMP"]
+          json.dump(files, open(f"{tmp}/changed.json", "w"))
+          open(f"{tmp}/changed.txt", "w").write("".join(f + "\n" for f in files))
+          PY
+
+      - name: mypy (changed files)
+        if: github.event_name == 'pull_request' && inputs.typecheck && hashFiles('pyproject.toml') != ''
+        continue-on-error: true
+        run: |
+          mapfile -t files < <(grep -E '\.pyi?$' "$RUNNER_TEMP/changed.txt" || true)
+          [ "${#files[@]}" -gt 0 ] || exit 0
+          # --follow-imports=silent: imported modules are read for types but only the changed files report errors
+          uv run --frozen --with mypy==2.4.1 mypy --follow-imports=silent --ignore-missing-imports \
+            --show-column-numbers --no-error-summary --no-pretty "${files[@]}" | tee "$RUNNER_TEMP/mypy.txt" || true
+          sed -nE 's/^([^:]+):([0-9]+):([0-9]+): error: (.*)$/::warning file=\1,line=\2,col=\3,title=mypy::\4/p' "$RUNNER_TEMP/mypy.txt"
+
+      - name: tsc (changed files)
+        if: github.event_name == 'pull_request' && inputs.typecheck && hashFiles('tsconfig.json') != ''
+        continue-on-error: true
+        run: |
+          # shortcut: one root tsconfig.json only, add per-package projects when a monorepo needs it
+          [ -d node_modules ] || npm ci
+          [ -x node_modules/.bin/tsc ] || { echo "::notice::typescript is not installed, tsc skipped"; exit 0; }
+          # tsc cannot check a subset of files, so check the project and keep the errors in changed files
+          npx --no-install tsc --noEmit --pretty false | tee "$RUNNER_TEMP/tsc.txt" || true
+          sed -nE 's/^([^(]+)\(([0-9]+),([0-9]+)\): error (TS[0-9]+: .*)$/\1\t\2\t\3\t\4/p' "$RUNNER_TEMP/tsc.txt" |
+            awk -F'\t' 'NR==FNR {c[$0]; next} $1 in c {printf "::warning file=%s,line=%s,col=%s,title=tsc::%s\n", $1, $2, $3, $4}' "$RUNNER_TEMP/changed.txt" -
+
+      - name: mutmut (changed lines)
+        if: github.event_name == 'pull_request' && inputs.mutation && inputs.tests && hashFiles('pyproject.toml') != '' && hashFiles('tests/**') != ''
+        continue-on-error: true
+        timeout-minutes: 15
+        run: |
+          python3 - <<'PY'
+          import json, os, re, subprocess
+          tmp = os.environ["RUNNER_TEMP"]
+          changed = json.load(open(f"{tmp}/changed.json"))
+          skip = re.compile(r"(^|/)(tests?|docs?|scripts?)/|(^|/)(test_[^/]*|[^/]*_test|conftest|setup)\.py$")
+          def module(path):
+              parts = path[:-3].split("/")
+              if parts[0] in ("src", "lib"):  # shortcut: src/ and lib/ layouts plus a top-level package, as mutmut guesses
+                  parts = parts[1:]
+              if parts[-1] == "__init__":
+                  parts.pop()
+              return ".".join(parts)
+          files = {module(f): f for f in changed if f.endswith(".py") and not skip.search(f)}
+          if not files:
+              raise SystemExit
+          mutmut = ["uv", "run", "--frozen", "--with", "mutmut==3.10.0", "mutmut"]
+          # only the changed files' mutants run; the report below keeps the ones on changed lines
+          run = subprocess.run(mutmut + ["run"] + [m + ".*" for m in files])
+          results = subprocess.run(mutmut + ["results"], capture_output=True, text=True).stdout
+          survivors = re.findall(r"^\s*(\S+): survived", results, re.M)
+          found = []
+          for name in survivors:
+              mod = max((m for m in files if name.startswith(m + ".")), key=len, default=None)
+              shown = subprocess.run(mutmut + ["show", name], capture_output=True, text=True).stdout
+              old = next((l[1:] for l in shown.splitlines() if l.startswith("-") and not l.startswith("---")), None)
+              new = next((l[1:] for l in shown.splitlines() if l.startswith("+") and not l.startswith("+++")), "")
+              if not mod or old is None:
+                  continue
+              src = open(files[mod]).read().splitlines()
+              ranges = changed[files[mod]]
+              for i, text in enumerate(src, 1):
+                  if text == old and any(a <= i <= b for a, b in ranges):
+                      found.append((files[mod], i, old.strip(), new.strip()))
+                      break
+          for f, i, old, new in found:
+              print(f"::warning file={f},line={i},title=mutmut::Tests still pass when this line is changed to: {new}  (was: {old})")
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as out:
+              out.write(f"### mutmut\n\n{len(found)} surviving mutant(s) on changed lines ({len(survivors)} survivors in the changed files, exit {run.returncode}).\n\n")
+              out.writelines(f"- `{f}:{i}` `{old}` to `{new}`\n" for f, i, old, new in found)
+          PY
+
+      - name: stryker (changed lines)
+        if: github.event_name == 'pull_request' && inputs.mutation && inputs.tests && hashFiles('package.json') != ''
+        continue-on-error: true
+        timeout-minutes: 15
+        run: |
+          python3 - <<'PY'
+          import json, os, re, subprocess
+          tmp = os.environ["RUNNER_TEMP"]
+          changed = json.load(open(f"{tmp}/changed.json"))
+          code = re.compile(r"\.[cm]?[jt]sx?$")
+          skip = re.compile(r"\.d\.ts$|\.(test|spec|config)\.|(^|/)(tests?|__tests__|e2e)/")
+          args = [f"{f}:{a}-{b}" for f, ranges in changed.items() if code.search(f) and not skip.search(f) for a, b in ranges]
+          if not args:
+              raise SystemExit
+          # shortcut: the generic command runner re-runs `npm test` per mutant (no per-test coverage); use a Stryker framework plugin if that gets slow
+          subprocess.run(["npm", "install", "--no-save", "--no-audit", "--no-fund", "@stryker-mutator/core@10.1.1"], check=True)
+          subprocess.run(["npx", "--no-install", "stryker", "run", "--testRunner", "command", "--commandRunner.command", "npm test",
+                          "--coverageAnalysis", "off", "--reporters", "json"] + [x for a in args for x in ("--mutate", a)])
+          report = json.load(open("reports/mutation/mutation.json"))
+          found = [(f, m["location"]["start"]["line"], m.get("replacement", "").strip())
+                   for f, v in report["files"].items() for m in v["mutants"] if m["status"] == "Survived"]
+          for f, line, new in found:
+              print(f"::warning file={f},line={line},title=stryker::Tests still pass when this line is changed to: {new}")
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as out:
+              out.write(f"### Stryker\n\n{len(found)} surviving mutant(s) on changed lines.\n\n")
+              out.writelines(f"- `{f}:{line}` `{new}`\n" for f, line, new in found)
+          PY

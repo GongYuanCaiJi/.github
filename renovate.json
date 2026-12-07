@@ -19,6 +19,14 @@
     },
     {
       "customType": "regex",
+      "description": "uv version passed to astral-sh/setup-uv",
+      "managerFilePatterns": ["/^\\.github/workflows/ci\\.yml$/"],
+      "matchStrings": ["version: \"(?<currentValue>\\d[\\w.]*)\" # pinned"],
+      "depNameTemplate": "astral-sh/uv",
+      "datasourceTemplate": "github-releases"
+    },
+    {
+      "customType": "regex",
       "description": "reviewdog version passed to reviewdog/action-setup",
       "managerFilePatterns": ["/^\\.github/workflows/ci\\.yml$/"],
       "matchStrings": ["reviewdog_version: (?<currentValue>v\\d[\\w.]*)"],

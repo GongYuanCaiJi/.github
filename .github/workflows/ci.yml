@@ -128,7 +128,7 @@ jobs:
           # --follow-imports=silent: imported modules are read for types, but only the changed files report errors
           { uv run --frozen --with mypy==2.4.1 mypy --follow-imports=silent --ignore-missing-imports \
               --show-column-numbers --no-error-summary --no-pretty "${files[@]}" || true; } |
-            reviewdog -efm='%f:%l:%c: %trror: %m' -name=mypy -reporter=github-pr-annotations \
+            reviewdog -efm='%f:%l:%c: error: %m' -name=mypy -reporter=github-pr-annotations \
               -filter-mode=file -level=warning -diff="git diff $BASE_SHA HEAD"
 
       - name: tsc (changed files)
@@ -141,7 +141,7 @@ jobs:
           echo "::remove-matcher owner=tsc::" # setup-node's matcher would add a second, error-level annotation for every tsc line
           # tsc cannot check a subset of files, so it checks the project and reviewdog keeps the errors in changed files
           { npx --no-install tsc --noEmit --pretty false || true; } |
-            reviewdog -efm='%f(%l\,%c): %trror TS%n: %m' -name=tsc -reporter=github-pr-annotations \
+            reviewdog -efm='%f(%l\,%c): error TS%n: %m' -name=tsc -reporter=github-pr-annotations \
               -filter-mode=file -level=warning -diff="git diff $BASE_SHA HEAD"
 
       - name: mutmut (changed files)

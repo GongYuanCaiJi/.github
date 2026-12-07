@@ -1,0 +1,16 @@
+# This repo runs its own shared CI (pre-commit with actionlint, gitleaks, semgrep) on every change.
+name: self-ci
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+  push:
+    branches: [main]
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+  pull-requests: read # gitleaks in the shared CI lists the PR commits
+jobs:
+  ci:
+    uses: ./.github/workflows/ci.yml

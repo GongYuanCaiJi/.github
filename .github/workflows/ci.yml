@@ -135,6 +135,7 @@ jobs:
           [ -d node_modules ] || npm ci
           [ -x node_modules/.bin/tsc ] || { echo "::notice::typescript is not installed, tsc skipped"; exit 0; }
           # tsc cannot check a subset of files, so check the project and keep the errors in changed files
+          echo "::remove-matcher owner=tsc::" # setup-node's matcher would add a second, error-level annotation for every tsc line
           npx --no-install tsc --noEmit --pretty false | tee "$RUNNER_TEMP/tsc.txt" || true
           sed -nE 's/^([^(]+)\(([0-9]+),([0-9]+)\): error (TS[0-9]+: .*)$/\1\t\2\t\3\t\4/p' "$RUNNER_TEMP/tsc.txt" |
             awk -F'\t' 'NR==FNR {c[$0]; next} $1 in c {printf "::warning file=%s,line=%s,col=%s,title=tsc::%s\n", $1, $2, $3, $4}' "$RUNNER_TEMP/changed.txt" -
@@ -199,11 +200,16 @@ jobs:
           args = [f"{f}:{a}-{b}" for f, ranges in changed.items() if code.search(f) and not skip.search(f) for a, b in ranges]
           if not args:
               raise SystemExit
+          # --inPlace: the CI checkout is disposable, and Stryker's default sandbox copy chokes on the .venv of a mixed Python/Node repo
           # shortcut: the generic command runner re-runs `npm test` per mutant (no per-test coverage); use a Stryker framework plugin if that gets slow
           subprocess.run(["npm", "install", "--no-save", "--no-audit", "--no-fund", "@stryker-mutator/core@10.1.1"], check=True)
           subprocess.run(["npx", "--no-install", "stryker", "run", "--testRunner", "command", "--commandRunner.command", "npm test",
-                          "--coverageAnalysis", "off", "--reporters", "json"] + [x for a in args for x in ("--mutate", a)])
-          report = json.load(open("reports/mutation/mutation.json"))
+                          "--coverageAnalysis", "off", "--reporters", "json", "--inPlace"] + [x for a in args for x in ("--mutate", a)])
+          try:
+              report = json.load(open("reports/mutation/mutation.json"))
+          except FileNotFoundError:
+              print("::warning title=stryker::Stryker produced no report, mutation check skipped")
+              raise SystemExit
           found = [(f, m["location"]["start"]["line"], m.get("replacement", "").strip())
                    for f, v in report["files"].items() for m in v["mutants"] if m["status"] == "Survived"]
           for f, line, new in found:

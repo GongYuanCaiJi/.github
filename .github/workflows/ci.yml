@@ -86,69 +86,73 @@ jobs:
           npm ci
           npm test --if-present
 
-      # Warn-only checks on the code a PR changes. They annotate the PR (Files
-      # changed tab and the checks page) and never fail the job: every step is
-      # continue-on-error and the scripts exit 0 on findings.
-      - name: changed lines
+  # Warn-only checks on the code a PR changes. A separate job (not in the required
+  # "ci / ci" context), so a slow or broken check can never fail or time out the
+  # required job. reviewdog (the usual tool for this) keeps only the findings in
+  # the PR's diff and prints them as warning annotations, which show on the PR's
+  # Files changed tab and checks page; it needs no write permission and never fails.
+  advisory:
+    if: github.event_name == 'pull_request' && !github.event.pull_request.draft && (inputs.typecheck || inputs.mutation)
+    continue-on-error: true
+    runs-on: ${{ inputs.runs-on || (github.event.repository.private && 'x99' || 'ubuntu-latest') }}
+    timeout-minutes: 30
+    env:
+      BASE_SHA: ${{ github.event.pull_request.base.sha }}
+      REVIEWDOG_GITHUB_API_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # the diff against the PR base needs history
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
+
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        if: hashFiles('package.json') != ''
         continue-on-error: true
-        if: github.event_name == 'pull_request' && (inputs.typecheck || inputs.mutation)
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-        run: |
-          python3 - <<'PY'
-          import json, os, re, subprocess
-          diff = subprocess.run(
-              ["git", "-c", "core.quotepath=off", "diff", "-U0", "--diff-filter=d", os.environ["BASE_SHA"], "HEAD"],
-              capture_output=True, text=True, check=True).stdout
-          files, cur = {}, None
-          for line in diff.splitlines():
-              if line.startswith("+++ "):
-                  cur = line[6:] if line.startswith("+++ b/") else None
-                  if cur:
-                      files[cur] = []
-              elif line.startswith("@@") and cur:
-                  m = re.match(r"@@ -\S+ \+(\d+)(?:,(\d+))? @@", line)
-                  n = int(m.group(2) or 1)
-                  if n:
-                      files[cur].append([int(m.group(1)), int(m.group(1)) + n - 1])
-          tmp = os.environ["RUNNER_TEMP"]
-          json.dump(files, open(f"{tmp}/changed.json", "w"))
-          open(f"{tmp}/changed.txt", "w").write("".join(f + "\n" for f in files))
-          PY
+        with:
+          node-version: lts/*
+          cache: npm
+
+      - uses: reviewdog/action-setup@d8a7baabd7f3e8544ee4dbde3ee41d0011c3a93f # v1.5.0
+        continue-on-error: true
+        with:
+          reviewdog_version: v0.21.3
 
       - name: mypy (changed files)
-        if: github.event_name == 'pull_request' && inputs.typecheck && hashFiles('pyproject.toml') != ''
+        if: inputs.typecheck && hashFiles('pyproject.toml') != ''
         continue-on-error: true
         run: |
-          mapfile -t files < <(grep -E '\.pyi?$' "$RUNNER_TEMP/changed.txt" || true)
+          mapfile -t files < <(git diff --name-only --diff-filter=d "$BASE_SHA" HEAD -- '*.py' '*.pyi')
           [ "${#files[@]}" -gt 0 ] || exit 0
-          # --follow-imports=silent: imported modules are read for types but only the changed files report errors
-          uv run --frozen --with mypy==2.4.1 mypy --follow-imports=silent --ignore-missing-imports \
-            --show-column-numbers --no-error-summary --no-pretty "${files[@]}" | tee "$RUNNER_TEMP/mypy.txt" || true
-          sed -nE 's/^([^:]+):([0-9]+):([0-9]+): error: (.*)$/::warning file=\1,line=\2,col=\3,title=mypy::\4/p' "$RUNNER_TEMP/mypy.txt"
+          # --follow-imports=silent: imported modules are read for types, but only the changed files report errors
+          { uv run --frozen --with mypy==2.4.1 mypy --follow-imports=silent --ignore-missing-imports \
+              --show-column-numbers --no-error-summary --no-pretty "${files[@]}" || true; } |
+            reviewdog -efm='%f:%l:%c: %trror: %m' -name=mypy -reporter=github-pr-annotations \
+              -filter-mode=file -level=warning -diff="git diff $BASE_SHA HEAD"
 
       - name: tsc (changed files)
-        if: github.event_name == 'pull_request' && inputs.typecheck && hashFiles('tsconfig.json') != ''
+        if: inputs.typecheck && hashFiles('tsconfig.json') != ''
         continue-on-error: true
         run: |
           # shortcut: one root tsconfig.json only, add per-package projects when a monorepo needs it
           [ -d node_modules ] || npm ci
           [ -x node_modules/.bin/tsc ] || { echo "::notice::typescript is not installed, tsc skipped"; exit 0; }
-          # tsc cannot check a subset of files, so check the project and keep the errors in changed files
           echo "::remove-matcher owner=tsc::" # setup-node's matcher would add a second, error-level annotation for every tsc line
-          npx --no-install tsc --noEmit --pretty false | tee "$RUNNER_TEMP/tsc.txt" || true
-          sed -nE 's/^([^(]+)\(([0-9]+),([0-9]+)\): error (TS[0-9]+: .*)$/\1\t\2\t\3\t\4/p' "$RUNNER_TEMP/tsc.txt" |
-            awk -F'\t' 'NR==FNR {c[$0]; next} $1 in c {printf "::warning file=%s,line=%s,col=%s,title=tsc::%s\n", $1, $2, $3, $4}' "$RUNNER_TEMP/changed.txt" -
+          # tsc cannot check a subset of files, so it checks the project and reviewdog keeps the errors in changed files
+          { npx --no-install tsc --noEmit --pretty false || true; } |
+            reviewdog -efm='%f(%l\,%c): %trror TS%n: %m' -name=tsc -reporter=github-pr-annotations \
+              -filter-mode=file -level=warning -diff="git diff $BASE_SHA HEAD"
 
-      - name: mutmut (changed lines)
-        if: github.event_name == 'pull_request' && inputs.mutation && inputs.tests && hashFiles('pyproject.toml') != '' && hashFiles('tests/**') != ''
+      - name: mutmut (changed files)
+        if: inputs.mutation && inputs.tests && hashFiles('pyproject.toml') != '' && hashFiles('tests/**') != ''
         continue-on-error: true
         timeout-minutes: 15
         run: |
           python3 - <<'PY'
-          import json, os, re, subprocess
-          tmp = os.environ["RUNNER_TEMP"]
-          changed = json.load(open(f"{tmp}/changed.json"))
+          import os, re, subprocess
+          changed = subprocess.run(["git", "-c", "core.quotepath=off", "diff", "--name-only", "--diff-filter=d", os.environ["BASE_SHA"], "HEAD"],
+                                   capture_output=True, text=True, check=True).stdout.split("\n")
           skip = re.compile(r"(^|/)(tests?|docs?|scripts?)/|(^|/)(test_[^/]*|[^/]*_test|conftest|setup)\.py$")
           def module(path):
               parts = path[:-3].split("/")
@@ -161,63 +165,56 @@ jobs:
           if not files:
               raise SystemExit
           mutmut = ["uv", "run", "--frozen", "--with", "mutmut==3.10.0", "mutmut"]
-          # only the changed files' mutants run; the report below keeps the ones on changed lines
-          run = subprocess.run(mutmut + ["run"] + [m + ".*" for m in files])
+          # mutmut has no diff mode: run the mutants of the changed files; reviewdog then keeps the survivors on changed lines
+          subprocess.run(mutmut + ["run"] + [m + ".*" for m in files])
           results = subprocess.run(mutmut + ["results"], capture_output=True, text=True).stdout
-          survivors = re.findall(r"^\s*(\S+): survived", results, re.M)
-          found = []
-          for name in survivors:
-              mod = max((m for m in files if name.startswith(m + ".")), key=len, default=None)
-              shown = subprocess.run(mutmut + ["show", name], capture_output=True, text=True).stdout
-              old = next((l[1:] for l in shown.splitlines() if l.startswith("-") and not l.startswith("---")), None)
-              new = next((l[1:] for l in shown.splitlines() if l.startswith("+") and not l.startswith("+++")), "")
-              if not mod or old is None:
-                  continue
-              src = open(files[mod]).read().splitlines()
-              ranges = changed[files[mod]]
-              for i, text in enumerate(src, 1):
-                  if text == old and any(a <= i <= b for a, b in ranges):
-                      found.append((files[mod], i, old.strip(), new.strip()))
-                      break
-          for f, i, old, new in found:
-              print(f"::warning file={f},line={i},title=mutmut::Tests still pass when this line is changed to: {new}  (was: {old})")
-          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as out:
-              out.write(f"### mutmut\n\n{len(found)} surviving mutant(s) on changed lines ({len(survivors)} survivors in the changed files, exit {run.returncode}).\n\n")
-              out.writelines(f"- `{f}:{i}` `{old}` to `{new}`\n" for f, i, old, new in found)
+          with open(os.path.join(os.environ["RUNNER_TEMP"], "mutants.txt"), "w") as out:
+              for name in re.findall(r"^\s*(\S+): survived", results, re.M):
+                  mod = max((m for m in files if name.startswith(m + ".")), key=len, default=None)
+                  shown = subprocess.run(mutmut + ["show", name], capture_output=True, text=True).stdout.splitlines()
+                  old = next((l[1:] for l in shown if l.startswith("-") and not l.startswith("---")), None)
+                  new = next((l[1:] for l in shown if l.startswith("+") and not l.startswith("+++")), "")
+                  if not mod or old is None:
+                      continue
+                  # shortcut: mutmut reports no line numbers, so match the original line's text
+                  for i, text in enumerate(open(files[mod]).read().splitlines(), 1):
+                      if text == old:
+                          out.write(f"{files[mod]}:{i}:1: tests still pass when this line becomes: {new.strip()}  (was: {old.strip()})\n")
           PY
+          reviewdog -efm='%f:%l:%c: %m' -name=mutmut -reporter=github-pr-annotations \
+            -filter-mode=added -level=warning -diff="git diff $BASE_SHA HEAD" < "$RUNNER_TEMP/mutants.txt"
 
-      - name: stryker (changed lines)
-        if: github.event_name == 'pull_request' && inputs.mutation && inputs.tests && hashFiles('package.json') != ''
+      - name: stryker (changed files)
+        if: inputs.mutation && inputs.tests && hashFiles('package.json') != ''
         continue-on-error: true
         timeout-minutes: 15
         run: |
           python3 - <<'PY'
           import json, os, re, subprocess
-          tmp = os.environ["RUNNER_TEMP"]
-          changed = json.load(open(f"{tmp}/changed.json"))
+          changed = subprocess.run(["git", "-c", "core.quotepath=off", "diff", "--name-only", "--diff-filter=d", os.environ["BASE_SHA"], "HEAD"],
+                                   capture_output=True, text=True, check=True).stdout.split("\n")
           code = re.compile(r"\.[cm]?[jt]sx?$")
           skip = re.compile(r"\.d\.ts$|\.(test|spec|config)\.|(^|/)(tests?|__tests__|e2e)/")
-          files = {f: r for f, r in changed.items() if code.search(f) and not skip.search(f) and r}
-          # Stryker keeps one --mutate range per file, so mutate the span from the first to the last changed line and report only the changed lines
-          args = [f"{f}:{min(a for a, _ in r)}-{max(b for _, b in r)}" for f, r in files.items()]
-          if not args:
+          files = [f for f in changed if code.search(f) and not skip.search(f)]
+          if not files:
               raise SystemExit
+          if not os.path.isdir("node_modules"):
+              subprocess.run(["npm", "ci"], check=True)
+          subprocess.run(["npm", "install", "--no-save", "--no-audit", "--no-fund", "@stryker-mutator/core@10.1.1"], check=True)
           # --inPlace: the CI checkout is disposable, and Stryker's default sandbox copy chokes on the .venv of a mixed Python/Node repo
           # shortcut: the generic command runner re-runs `npm test` per mutant (no per-test coverage); use a Stryker framework plugin if that gets slow
-          subprocess.run(["npm", "install", "--no-save", "--no-audit", "--no-fund", "@stryker-mutator/core@10.1.1"], check=True)
           subprocess.run(["npx", "--no-install", "stryker", "run", "--testRunner", "command", "--commandRunner.command", "npm test",
-                          "--coverageAnalysis", "off", "--reporters", "json", "--inPlace"] + [x for a in args for x in ("--mutate", a)])
+                          "--coverageAnalysis", "off", "--reporters", "json", "--inPlace"] + [x for f in files for x in ("--mutate", f)])
           try:
               report = json.load(open("reports/mutation/mutation.json"))
           except FileNotFoundError:
               print("::warning title=stryker::Stryker produced no report, mutation check skipped")
               raise SystemExit
-          found = [(f, m["location"]["start"]["line"], f'{m["mutatorName"]} -> {m.get("replacement", "").strip() or "(removed)"}')
-                   for f, v in report["files"].items() for m in v["mutants"]
-                   if m["status"] == "Survived" and any(a <= m["location"]["start"]["line"] <= b for a, b in files.get(f, []))]
-          for f, line, new in found:
-              print(f"::warning file={f},line={line},title=stryker::Tests still pass when this line is mutated ({new})")
-          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as out:
-              out.write(f"### Stryker\n\n{len(found)} surviving mutant(s) on changed lines.\n\n")
-              out.writelines(f"- `{f}:{line}` `{new}`\n" for f, line, new in found)
+          with open(os.path.join(os.environ["RUNNER_TEMP"], "mutants.txt"), "w") as out:
+              for f, v in report["files"].items():
+                  for m in v["mutants"]:
+                      if m["status"] == "Survived":
+                          out.write(f'{f}:{m["location"]["start"]["line"]}:1: tests still pass when this line is mutated ({m["mutatorName"]} -> {m.get("replacement", "").strip() or "removed"})\n')
           PY
+          reviewdog -efm='%f:%l:%c: %m' -name=stryker -reporter=github-pr-annotations \
+            -filter-mode=added -level=warning -diff="git diff $BASE_SHA HEAD" < "$RUNNER_TEMP/mutants.txt"

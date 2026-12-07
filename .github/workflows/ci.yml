@@ -197,7 +197,9 @@ jobs:
           changed = json.load(open(f"{tmp}/changed.json"))
           code = re.compile(r"\.[cm]?[jt]sx?$")
           skip = re.compile(r"\.d\.ts$|\.(test|spec|config)\.|(^|/)(tests?|__tests__|e2e)/")
-          args = [f"{f}:{a}-{b}" for f, ranges in changed.items() if code.search(f) and not skip.search(f) for a, b in ranges]
+          files = {f: r for f, r in changed.items() if code.search(f) and not skip.search(f) and r}
+          # Stryker keeps one --mutate range per file, so mutate the span from the first to the last changed line and report only the changed lines
+          args = [f"{f}:{min(a for a, _ in r)}-{max(b for _, b in r)}" for f, r in files.items()]
           if not args:
               raise SystemExit
           # --inPlace: the CI checkout is disposable, and Stryker's default sandbox copy chokes on the .venv of a mixed Python/Node repo
@@ -210,10 +212,11 @@ jobs:
           except FileNotFoundError:
               print("::warning title=stryker::Stryker produced no report, mutation check skipped")
               raise SystemExit
-          found = [(f, m["location"]["start"]["line"], m.get("replacement", "").strip())
-                   for f, v in report["files"].items() for m in v["mutants"] if m["status"] == "Survived"]
+          found = [(f, m["location"]["start"]["line"], f'{m["mutatorName"]} -> {m.get("replacement", "").strip() or "(removed)"}')
+                   for f, v in report["files"].items() for m in v["mutants"]
+                   if m["status"] == "Survived" and any(a <= m["location"]["start"]["line"] <= b for a, b in files.get(f, []))]
           for f, line, new in found:
-              print(f"::warning file={f},line={line},title=stryker::Tests still pass when this line is changed to: {new}")
+              print(f"::warning file={f},line={line},title=stryker::Tests still pass when this line is mutated ({new})")
           with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as out:
               out.write(f"### Stryker\n\n{len(found)} surviving mutant(s) on changed lines.\n\n")
               out.writelines(f"- `{f}:{line}` `{new}`\n" for f, line, new in found)

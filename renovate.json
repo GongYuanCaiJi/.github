@@ -1,0 +1,30 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": ["config:recommended"],
+  "enabledManagers": ["custom.regex"],
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "Python tools pinned in the shared CI (pkg@x or pkg==x)",
+      "managerFilePatterns": ["/^\\.github/workflows/ci\\.yml$/"],
+      "matchStrings": ["(?<depName>pre-commit|semgrep|mypy|mutmut)(?:==|@)(?<currentValue>\\d[\\w.]*)"],
+      "datasourceTemplate": "pypi"
+    },
+    {
+      "customType": "regex",
+      "description": "Stryker pinned in the shared CI",
+      "managerFilePatterns": ["/^\\.github/workflows/ci\\.yml$/"],
+      "matchStrings": ["(?<depName>@stryker-mutator/core)@(?<currentValue>\\d[\\w.]*)"],
+      "datasourceTemplate": "npm"
+    },
+    {
+      "customType": "regex",
+      "description": "reviewdog version passed to reviewdog/action-setup",
+      "managerFilePatterns": ["/^\\.github/workflows/ci\\.yml$/"],
+      "matchStrings": ["reviewdog_version: (?<currentValue>v\\d[\\w.]*)"],
+      "depNameTemplate": "reviewdog/reviewdog",
+      "datasourceTemplate": "github-releases"
+    }
+  ],
+  "packageRules": [{ "matchManagers": ["custom.regex"], "groupName": "shared CI tools" }]
+}

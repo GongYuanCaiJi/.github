@@ -40,7 +40,7 @@ jobs:
     # Private repos run on the x99 box (every private repo has an x99 runner, see dotfiles git-sync/runners.sh);
     # public repos stay on GitHub-hosted runners so fork PRs never run on x99.
     runs-on: ${{ inputs.runs-on || (github.event.repository.private && 'x99' || 'ubuntu-latest') }}
-    timeout-minutes: 90 # 30 for the build + the project checks step's WAIT_MINUTES
+    timeout-minutes: 120 # 30 for the build + the project checks step's WAIT_MINUTES
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -106,8 +106,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           PROJECT_CHECKS: ${{ vars.GG_PROJECT_CHECKS }}
-          # jobsalvo's tests take up to ~33 minutes
-          WAIT_MINUTES: 60
+          # jobsalvo-dev's tests have taken up to 76 minutes; its own timeout is 90
+          WAIT_MINUTES: 90
           CHECK_RUNS_URL: ${{ github.api_url }}/repos/${{ github.repository }}/commits/${{ github.event.pull_request.head.sha || github.sha }}/check-runs?filter=latest&per_page=100
         run: |
           python3 - <<'PY'

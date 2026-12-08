@@ -29,10 +29,9 @@ on:
         type: boolean
         default: true
 
-permissions:
-  checks: read # project checks: wait for this repo's own required checks on the same commit
-  contents: read
-  pull-requests: read # gitleaks-action lists the PR commits via the API
+# No permissions block: the jobs use exactly what the caller grants (contents: read and
+# pull-requests: read for gitleaks; checks: read too when the repo has project checks).
+# Declaring checks: read here would make every caller without it fail at startup.
 
 jobs:
   ci:

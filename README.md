@@ -8,6 +8,12 @@ and the shared CI reusable workflow `.github/workflows/ci.yml`
 
 呼叫共用 CI 的那個工作要自己加 `if: github.event_name != 'pull_request' || !github.event.pull_request.draft`，並讓 `pull_request` 的 `types` 含 `ready_for_review`。判斷不能放在這個共用 workflow 裡：GitHub 把「被條件跳過的工作」記成成功，草稿期間會留下一筆成功的 `ci / ci`，設了必過的 repo 轉正式後可以在真 CI 開始前合併。放在呼叫端，草稿期間只留下名為 `ci` 的跳過紀錄，必過的 `ci / ci` 維持等待中。`GongYuanCaiJi/repo-baseline` 的每日對帳會替沒有這行的呼叫檔開草稿 PR。
 
+## `ci / ci` 也等 repo 自己的檢查
+
+每個 repo 只有一個必過檢查 `ci / ci`。有些 repo 另外跑自己的測試（例如 NewsLoop 的 `unittest`），要擋的那幾個名稱列在 `GongYuanCaiJi/repo-baseline` 的 `required-checks.tf`，Terraform 寫進該 repo 的 Actions 變數 `GG_PROJECT_CHECKS`。在 PR 上，`ci / ci` 的最後一步會等這些檢查跑完：任何一個沒過，`ci / ci` 就失敗；最多等 20 分鐘。推送到預設分支時不等（有些 repo 的測試只在 PR 上跑）。
+
+這一步要讀檢查結果，所以有清單的 repo，呼叫檔的 `permissions` 要加 `checks: read`；沒加的話 `ci / ci` 會失敗並說明要改呼叫檔。這個共用 workflow 自己不宣告權限，直接用呼叫端給的，免得沒有清單的 repo 也得加。
+
 ## 共用 CI 的提醒型檢查
 
 PR 上多一個獨立的 job `ci / advisory`（不在 main 的必過檢查裡，所以不會擋合併、也不會拖垮 `ci / ci`）。它只看 PR 改到的程式，用 [reviewdog](https://github.com/reviewdog/reviewdog) 把結果過濾到 PR 改到的地方，以警告註解標在 PR 的「Files changed」和檢查頁。

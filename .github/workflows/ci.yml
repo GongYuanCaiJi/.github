@@ -30,6 +30,7 @@ on:
         default: true
 
 permissions:
+  checks: read # project checks: wait for this repo's own required checks on the same commit
   contents: read
   pull-requests: read # gitleaks-action lists the PR commits via the API
 
@@ -38,7 +39,7 @@ jobs:
     # Private repos run on the x99 box (every private repo has an x99 runner, see dotfiles git-sync/runners.sh);
     # public repos stay on GitHub-hosted runners so fork PRs never run on x99.
     runs-on: ${{ inputs.runs-on || (github.event.repository.private && 'x99' || 'ubuntu-latest') }}
-    timeout-minutes: 30
+    timeout-minutes: 45 # project checks may wait up to 20 minutes for the repo's own checks
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -95,6 +96,39 @@ jobs:
         run: |
           npm ci
           npm test --if-present
+
+      # The repo's one required check is ci / ci. It also covers the repo's own checks listed
+      # in repo-baseline (required-checks.tf), which Terraform writes to the GG_PROJECT_CHECKS variable.
+      - name: project checks
+        if: vars.GG_PROJECT_CHECKS != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CHECKS: ${{ vars.GG_PROJECT_CHECKS }}
+          CHECK_RUNS_URL: ${{ github.api_url }}/repos/${{ github.repository }}/commits/${{ github.event.pull_request.head.sha || github.sha }}/check-runs?filter=latest&per_page=100
+        shell: python3 {0}
+        run: |
+          import json, os, sys, time, urllib.request
+
+          names = set(json.loads(os.environ["CHECKS"]))
+          request = urllib.request.Request(os.environ["CHECK_RUNS_URL"], headers={
+              "Accept": "application/vnd.github+json", "Authorization": f"Bearer {os.environ['GH_TOKEN']}"})
+          deadline = time.monotonic() + 20 * 60
+          while True:
+              # shortcut: reads the first 100 check runs of the commit, page through them if a repo ever has more
+              with urllib.request.urlopen(request, timeout=30) as response:  # nosemgrep: python.lang.security.audit.dynamic-urllib-use-detected.dynamic-urllib-use-detected
+                  runs = {run["name"]: run for run in json.load(response)["check_runs"] if run["name"] in names}
+              failed = {name: run["conclusion"] for name, run in runs.items()
+                        if run["status"] == "completed" and run["conclusion"] != "success"}
+              if failed:
+                  sys.exit(f"Project checks did not pass: {failed}")
+              waiting = sorted(name for name in names if runs.get(name, {}).get("status") != "completed")
+              if not waiting:
+                  print(f"Project checks passed: {sorted(names)}")
+                  break
+              if time.monotonic() > deadline:
+                  sys.exit(f"Project checks never finished: {waiting}")
+              print(f"Waiting for {waiting}", flush=True)
+              time.sleep(20)
 
   # Warn-only checks on the code a PR changes. A separate job (not in the required
   # "ci / ci" context), so a slow or broken check can never fail or time out the

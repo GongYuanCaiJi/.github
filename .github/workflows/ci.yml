@@ -7,6 +7,8 @@
 # The skip must be on the caller's job: a job skipped inside this workflow still reports `ci / ci` as
 # success, which satisfies a required check. A skipped caller job reports only its own name, `ci`.
 # Python / Node steps turn on by themselves when pyproject.toml / package.json exist.
+# A repo whose own checks are listed in repo-baseline's required-checks.tf must also grant
+# `checks: read` in the caller's permissions, so ci / ci can read those checks.
 name: ci
 
 on:
@@ -38,7 +40,7 @@ jobs:
     # Private repos run on the x99 box (every private repo has an x99 runner, see dotfiles git-sync/runners.sh);
     # public repos stay on GitHub-hosted runners so fork PRs never run on x99.
     runs-on: ${{ inputs.runs-on || (github.event.repository.private && 'x99' || 'ubuntu-latest') }}
-    timeout-minutes: 45 # project checks may wait up to 20 minutes for the repo's own checks
+    timeout-minutes: 90 # 30 for the build + the project checks step's WAIT_MINUTES
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -103,30 +105,36 @@ jobs:
         if: github.event_name == 'pull_request' && vars.GG_PROJECT_CHECKS != ''
         env:
           GH_TOKEN: ${{ github.token }}
-          CHECKS: ${{ vars.GG_PROJECT_CHECKS }}
+          PROJECT_CHECKS: ${{ vars.GG_PROJECT_CHECKS }}
+          # jobsalvo's tests take up to ~33 minutes
+          WAIT_MINUTES: 60
           CHECK_RUNS_URL: ${{ github.api_url }}/repos/${{ github.repository }}/commits/${{ github.event.pull_request.head.sha || github.sha }}/check-runs?filter=latest&per_page=100
-        shell: python3 {0}
         run: |
+          python3 - <<'PY'
           import json, os, sys, time, urllib.error, urllib.request
 
-          names = set(json.loads(os.environ["CHECKS"]))
+          names = set(json.loads(os.environ["PROJECT_CHECKS"]))
+          passing = {"success", "neutral", "skipped"}  # what GitHub accepts for a required check
           request = urllib.request.Request(os.environ["CHECK_RUNS_URL"], headers={
               "Accept": "application/vnd.github+json", "Authorization": f"Bearer {os.environ['GH_TOKEN']}"})
-          deadline = time.monotonic() + 20 * 60
+          deadline = time.monotonic() + int(os.environ["WAIT_MINUTES"]) * 60
           while True:
-              # shortcut: reads the first 100 check runs of the commit, page through them if a repo ever has more
+              # shortcut: reads the first 100 check runs of the commit and no legacy commit statuses;
+              # page through them / read statuses if a listed check ever lives there
               try:
                   with urllib.request.urlopen(request, timeout=30) as response:  # nosemgrep: python.lang.security.audit.dynamic-urllib-use-detected.dynamic-urllib-use-detected
-                      runs = {run["name"]: run for run in json.load(response)["check_runs"] if run["name"] in names}
+                      runs = [run for run in json.load(response)["check_runs"] if run["name"] in names]
               except urllib.error.HTTPError as error:
                   if error.code == 403:
                       sys.exit("Cannot read this commit's checks: the caller workflow must grant `checks: read`.")
                   raise
-              failed = {name: run["conclusion"] for name, run in runs.items()
-                        if run["status"] == "completed" and run["conclusion"] != "success"}
+              # Two workflows can have a job with the same name: every run of a listed name must pass.
+              failed = sorted({(run["name"], run["conclusion"]) for run in runs
+                               if run["status"] == "completed" and run["conclusion"] not in passing})
               if failed:
                   sys.exit(f"Project checks did not pass: {failed}")
-              waiting = sorted(name for name in names if runs.get(name, {}).get("status") != "completed")
+              done = {run["name"] for run in runs if run["status"] == "completed"}
+              waiting = sorted((names - done) | {run["name"] for run in runs if run["status"] != "completed"})
               if not waiting:
                   print(f"Project checks passed: {sorted(names)}")
                   break
@@ -134,6 +142,7 @@ jobs:
                   sys.exit(f"Project checks never finished: {waiting}")
               print(f"Waiting for {waiting}", flush=True)
               time.sleep(20)
+          PY
 
   # Warn-only checks on the code a PR changes. A separate job (not in the required
   # "ci / ci" context), so a slow or broken check can never fail or time out the

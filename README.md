@@ -10,7 +10,9 @@ and the shared CI reusable workflow `.github/workflows/ci.yml`
 
 ## `ci / ci` 也等 repo 自己的檢查
 
-每個 repo 只有一個必過檢查 `ci / ci`。有些 repo 另外跑自己的測試（例如 NewsLoop 的 `unittest`），要擋的那幾個名稱列在 `GongYuanCaiJi/repo-baseline` 的 `required-checks.tf`，Terraform 寫進該 repo 的 Actions 變數 `GG_PROJECT_CHECKS`。在 PR 上，`ci / ci` 的最後一步會等這些檢查跑完：任何一個沒過，`ci / ci` 就失敗；最多等 20 分鐘。推送到預設分支時不等（有些 repo 的測試只在 PR 上跑）。
+每個 repo 只有一個必過檢查 `ci / ci`。有些 repo 另外跑自己的測試（例如 NewsLoop 的 `unittest`），要擋的那幾個名稱列在 `GongYuanCaiJi/repo-baseline` 的 `required-checks.tf`，Terraform 寫進該 repo 的 Actions 變數 `GG_PROJECT_CHECKS`。在 PR 上，`ci / ci` 的最後一步會等這些檢查跑完：任何一個沒過，`ci / ci` 就失敗；跟 GitHub 的必過檢查一樣，`skipped`、`neutral` 算過；最多等 60 分鐘（jobsalvo 的測試要跑三十分鐘上下）。推送到預設分支時不等（有些 repo 的測試只在 PR 上跑）。
+
+那個檢查偶爾失敗、重跑它過了之後，`ci / ci` 不會自己變綠，要再重跑 `ci / ci`。
 
 這一步要讀檢查結果，所以有清單的 repo，呼叫檔的 `permissions` 要加 `checks: read`；沒加的話 `ci / ci` 會失敗並說明要改呼叫檔。這個共用 workflow 自己不宣告權限，直接用呼叫端給的，免得沒有清單的 repo 也得加。
 

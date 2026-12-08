@@ -1,7 +1,11 @@
 # Shared CI for GongYuanCaiJi repos. Callers:
 #   jobs:
 #     ci:
+#       if: github.event_name != 'pull_request' || !github.event.pull_request.draft
 #       uses: GongYuanCaiJi/.github/.github/workflows/ci.yml@main
+# Callers skip draft PRs themselves (the `if` above, plus ready_for_review in their pull_request types).
+# The skip must be on the caller's job: a job skipped inside this workflow still reports `ci / ci` as
+# success, which satisfies a required check. A skipped caller job reports only its own name, `ci`.
 # Python / Node steps turn on by themselves when pyproject.toml / package.json exist.
 name: ci
 
@@ -31,9 +35,6 @@ permissions:
 
 jobs:
   ci:
-    # Draft PRs don't run CI; it starts when the PR is marked ready for review
-    # (callers list ready_for_review in their pull_request types).
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     # Private repos run on the x99 box (every private repo has an x99 runner, see dotfiles git-sync/runners.sh);
     # public repos stay on GitHub-hosted runners so fork PRs never run on x99.
     runs-on: ${{ inputs.runs-on || (github.event.repository.private && 'x99' || 'ubuntu-latest') }}

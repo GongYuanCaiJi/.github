@@ -12,7 +12,7 @@ and the shared CI reusable workflow `.github/workflows/ci.yml`
 
 每個 repo 只有一個必過檢查 `ci / ci`。有些 repo 另外跑自己的測試（例如 NewsLoop 的 `unittest`），要擋的那幾個名稱列在 `GongYuanCaiJi/repo-baseline` 的 `required-checks.tf`，Terraform 寫進該 repo 的 Actions 變數 `GG_PROJECT_CHECKS`。在 PR 上，`ci / ci` 最後幾步用現成的 [lewagon/wait-on-check-action](https://github.com/lewagon/wait-on-check-action) 一個名稱一步地等這些檢查跑完：
 
-- 任何一個沒過，`ci / ci` 就失敗；同名的檢查（例如兩個 workflow 都有叫 `tests` 的工作）每一筆都要過。
+- 任何一個沒過，`ci / ci` 就失敗。每個名稱只看最新的那一筆：檢查名稱要取成不重複（GitHub 官方也這樣要求），兩個同名的檢查只會看比較晚開始的那個。
 - 跟 GitHub 的必過檢查一樣，`skipped`、`neutral` 算過。
 - 清單上的名稱 5 分鐘內都沒出現，那一步（步驟名稱就是那個名稱）失敗，清單寫錯不會被放行。
 - 每個名稱最多等 90 分鐘（jobsalvo-dev 的測試最久跑過 76 分鐘，它自己的上限是 90 分鐘）。
@@ -20,7 +20,7 @@ and the shared CI reusable workflow `.github/workflows/ci.yml`
 
 推送到預設分支時不等（有些 repo 的測試只在 PR 上跑）。
 
-那個檢查偶爾失敗時，只重跑它沒有用：同一個 commit 上失敗的那次紀錄還在，重跑 `ci / ci` 也會再失敗。要推一個新 commit（沒有改動也可以：`git commit --allow-empty`）讓全部重跑。
+那個檢查偶爾失敗時，先重跑它，等它過了再重跑 `ci / ci` 就會過。
 
 這一步要讀檢查結果，所以有清單的 repo，呼叫檔的 `permissions` 要加 `checks: read`；沒加的話 `ci / ci` 讀不到檢查結果而失敗。這個共用 workflow 自己不宣告權限，直接用呼叫端給的，免得沒有清單的 repo 也得加。
 

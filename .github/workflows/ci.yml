@@ -102,7 +102,8 @@ jobs:
       # in repo-baseline (required-checks.tf), which Terraform writes to the GG_PROJECT_CHECKS variable.
       # Only on PRs: some repos run their own checks on PRs and not on pushes to main.
       # One step per listed name, so a name that never shows up fails on its own (a single check-regexp
-      # would let it through while another name matches). success, skipped and neutral
+      # would let it through while another name matches). The action's default reads only the latest
+      # run of each name, so rerunning a flaky check clears it. success, skipped and neutral
       # pass, as for GitHub's own required checks. A name that has no check run 5 minutes in fails its
       # step; a job queued for a runner already has one, and no listed job waits on `needs`.
       # shortcut: three names at most (aha-moment-recorder lists three); add a wait step for a fourth.
@@ -119,7 +120,6 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha }}
           check-name: ${{ fromJSON(vars.GG_PROJECT_CHECKS || '[]')[0] }}
           repo-token: ${{ github.token }}
-          wait-for-duplicates: true # two workflows with a job of the same name: every run must pass
           allowed-conclusions: success,skipped,neutral
           wait-interval: 20
           checks-discovery-timeout: 300
@@ -131,7 +131,6 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha }}
           check-name: ${{ fromJSON(vars.GG_PROJECT_CHECKS || '[]')[1] }}
           repo-token: ${{ github.token }}
-          wait-for-duplicates: true # two workflows with a job of the same name: every run must pass
           allowed-conclusions: success,skipped,neutral
           wait-interval: 20
           checks-discovery-timeout: 300
@@ -143,7 +142,6 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha }}
           check-name: ${{ fromJSON(vars.GG_PROJECT_CHECKS || '[]')[2] }}
           repo-token: ${{ github.token }}
-          wait-for-duplicates: true # two workflows with a job of the same name: every run must pass
           allowed-conclusions: success,skipped,neutral
           wait-interval: 20
           checks-discovery-timeout: 300

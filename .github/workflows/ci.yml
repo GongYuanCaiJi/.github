@@ -7,8 +7,8 @@
 # The skip must be on the caller's job: a job skipped inside this workflow still reports `ci / ci` as
 # success, which satisfies a required check. A skipped caller job reports only its own name, `ci`.
 # Python / Node steps turn on by themselves when pyproject.toml / package.json exist.
-# A repo whose own checks are listed in repo-baseline's required-checks.tf must also grant
-# `checks: read` in the caller's permissions, so ci / ci can read those checks.
+# Callers grant `contents: read` and `pull-requests: read` (gitleaks). A repo whose own checks are
+# listed in repo-baseline's required-checks.tf must also grant `checks: read`, so ci / ci can read them.
 name: ci
 
 on:
@@ -103,9 +103,10 @@ jobs:
       # Only on PRs: some repos run their own checks on PRs and not on pushes to main.
       # One step per listed name, so a name that never shows up fails on its own (a single check-regexp
       # would let it through while another name matches). success, skipped and neutral
-      # pass, as for GitHub's own required checks. shortcut: three names at most (aha-moment-recorder lists three); the first step
-      # fails a longer list, add a step then.
-      - name: project checks fit the wait steps
+      # pass, as for GitHub's own required checks. A name that has no check run 5 minutes in fails its
+      # step; a job queued for a runner already has one, and no listed job waits on `needs`.
+      # shortcut: three names at most (aha-moment-recorder lists three); add a wait step for a fourth.
+      - name: at most three project checks
         if: github.event_name == 'pull_request' && fromJSON(vars.GG_PROJECT_CHECKS || '[]')[3] != null
         run: |
           echo "::error::GG_PROJECT_CHECKS lists more than three checks; add a wait step to the shared CI."
@@ -116,7 +117,7 @@ jobs:
         uses: lewagon/wait-on-check-action@369769072fe522a3a8a85c03c96af1e5242a1994 # v1.9.1
         with:
           ref: ${{ github.event.pull_request.head.sha }}
-          check-name: ${{ fromJSON(vars.GG_PROJECT_CHECKS)[0] }}
+          check-name: ${{ fromJSON(vars.GG_PROJECT_CHECKS || '[]')[0] }}
           repo-token: ${{ github.token }}
           wait-for-duplicates: true # two workflows with a job of the same name: every run must pass
           allowed-conclusions: success,skipped,neutral
@@ -128,7 +129,7 @@ jobs:
         uses: lewagon/wait-on-check-action@369769072fe522a3a8a85c03c96af1e5242a1994 # v1.9.1
         with:
           ref: ${{ github.event.pull_request.head.sha }}
-          check-name: ${{ fromJSON(vars.GG_PROJECT_CHECKS)[1] }}
+          check-name: ${{ fromJSON(vars.GG_PROJECT_CHECKS || '[]')[1] }}
           repo-token: ${{ github.token }}
           wait-for-duplicates: true # two workflows with a job of the same name: every run must pass
           allowed-conclusions: success,skipped,neutral
@@ -140,7 +141,7 @@ jobs:
         uses: lewagon/wait-on-check-action@369769072fe522a3a8a85c03c96af1e5242a1994 # v1.9.1
         with:
           ref: ${{ github.event.pull_request.head.sha }}
-          check-name: ${{ fromJSON(vars.GG_PROJECT_CHECKS)[2] }}
+          check-name: ${{ fromJSON(vars.GG_PROJECT_CHECKS || '[]')[2] }}
           repo-token: ${{ github.token }}
           wait-for-duplicates: true # two workflows with a job of the same name: every run must pass
           allowed-conclusions: success,skipped,neutral

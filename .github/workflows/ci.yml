@@ -7,6 +7,8 @@
 # The skip must be on the caller's job: a job skipped inside this workflow still reports `ci / ci` as
 # success, which satisfies a required check. A skipped caller job reports only its own name, `ci`.
 # Python / Node steps turn on by themselves when pyproject.toml / package.json exist.
+# Callers grant `contents: read` and `pull-requests: read` (gitleaks). A repo whose own checks are
+# listed in repo-baseline's required-checks.tf must also grant `checks: read`, so ci / ci can read them.
 name: ci
 
 on:
@@ -29,16 +31,16 @@ on:
         type: boolean
         default: true
 
-permissions:
-  contents: read
-  pull-requests: read # gitleaks-action lists the PR commits via the API
+# No permissions block: the jobs use exactly what the caller grants (contents: read and
+# pull-requests: read for gitleaks; checks: read too when the repo has project checks).
+# Declaring checks: read here would make every caller without it fail at startup.
 
 jobs:
   ci:
     # Private repos run on the x99 box (every private repo has an x99 runner, see dotfiles git-sync/runners.sh);
     # public repos stay on GitHub-hosted runners so fork PRs never run on x99.
     runs-on: ${{ inputs.runs-on || (github.event.repository.private && 'x99' || 'ubuntu-latest') }}
-    timeout-minutes: 30
+    timeout-minutes: 120 # 30 for the build + up to 90 waiting for the project checks
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -95,6 +97,54 @@ jobs:
         run: |
           npm ci
           npm test --if-present
+
+      # The repo's one required check is ci / ci. It also covers the repo's own checks listed
+      # in repo-baseline (required-checks.tf), which Terraform writes to the GG_PROJECT_CHECKS variable.
+      # Only on PRs: some repos run their own checks on PRs and not on pushes to main.
+      # One step per listed name, so a name that never shows up fails on its own (a single check-regexp
+      # would let it through while another name matches). The action's default reads only the latest
+      # run of each name, so rerunning a flaky check clears it. success, skipped and neutral
+      # pass, as for GitHub's own required checks. A name that has no check run 5 minutes in fails its
+      # step; a job queued for a runner already has one, and no listed job waits on `needs`.
+      # shortcut: three names at most (aha-moment-recorder lists three); add a wait step for a fourth.
+      - name: at most three project checks
+        if: github.event_name == 'pull_request' && fromJSON(vars.GG_PROJECT_CHECKS || '[]')[3] != null
+        run: |
+          echo "::error::GG_PROJECT_CHECKS lists more than three checks; add a wait step to the shared CI."
+          exit 1
+      - name: wait for ${{ fromJSON(vars.GG_PROJECT_CHECKS || '[]')[0] }}
+        if: github.event_name == 'pull_request' && fromJSON(vars.GG_PROJECT_CHECKS || '[]')[0] != null
+        timeout-minutes: 90 # jobsalvo-dev's tests have taken up to 76 minutes; its own timeout is 90
+        uses: lewagon/wait-on-check-action@369769072fe522a3a8a85c03c96af1e5242a1994 # v1.9.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          check-name: ${{ fromJSON(vars.GG_PROJECT_CHECKS || '[]')[0] }}
+          repo-token: ${{ github.token }}
+          allowed-conclusions: success,skipped,neutral
+          wait-interval: 20
+          checks-discovery-timeout: 300
+      - name: wait for ${{ fromJSON(vars.GG_PROJECT_CHECKS || '[]')[1] }}
+        if: github.event_name == 'pull_request' && fromJSON(vars.GG_PROJECT_CHECKS || '[]')[1] != null
+        timeout-minutes: 90 # jobsalvo-dev's tests have taken up to 76 minutes; its own timeout is 90
+        uses: lewagon/wait-on-check-action@369769072fe522a3a8a85c03c96af1e5242a1994 # v1.9.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          check-name: ${{ fromJSON(vars.GG_PROJECT_CHECKS || '[]')[1] }}
+          repo-token: ${{ github.token }}
+          allowed-conclusions: success,skipped,neutral
+          wait-interval: 20
+          checks-discovery-timeout: 300
+      - name: wait for ${{ fromJSON(vars.GG_PROJECT_CHECKS || '[]')[2] }}
+        if: github.event_name == 'pull_request' && fromJSON(vars.GG_PROJECT_CHECKS || '[]')[2] != null
+        timeout-minutes: 90 # jobsalvo-dev's tests have taken up to 76 minutes; its own timeout is 90
+        uses: lewagon/wait-on-check-action@369769072fe522a3a8a85c03c96af1e5242a1994 # v1.9.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          check-name: ${{ fromJSON(vars.GG_PROJECT_CHECKS || '[]')[2] }}
+          repo-token: ${{ github.token }}
+          allowed-conclusions: success,skipped,neutral
+          wait-interval: 20
+          checks-discovery-timeout: 300
 
   # Warn-only checks on the code a PR changes. A separate job (not in the required
   # "ci / ci" context), so a slow or broken check can never fail or time out the

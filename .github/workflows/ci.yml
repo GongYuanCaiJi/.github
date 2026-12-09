@@ -40,7 +40,7 @@ jobs:
     # Private repos run on the x99 box (every private repo has an x99 runner, see dotfiles git-sync/runners.sh);
     # public repos stay on GitHub-hosted runners so fork PRs never run on x99.
     runs-on: ${{ inputs.runs-on || (github.event.repository.private && 'x99' || 'ubuntu-latest') }}
-    timeout-minutes: 120 # 30 for the build + the project checks step's WAIT_MINUTES
+    timeout-minutes: 120 # 30 for the build + up to 90 waiting for the project checks
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -101,48 +101,51 @@ jobs:
       # The repo's one required check is ci / ci. It also covers the repo's own checks listed
       # in repo-baseline (required-checks.tf), which Terraform writes to the GG_PROJECT_CHECKS variable.
       # Only on PRs: some repos run their own checks on PRs and not on pushes to main.
-      - name: project checks
-        if: github.event_name == 'pull_request' && vars.GG_PROJECT_CHECKS != ''
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PROJECT_CHECKS: ${{ vars.GG_PROJECT_CHECKS }}
-          # jobsalvo-dev's tests have taken up to 76 minutes; its own timeout is 90
-          WAIT_MINUTES: 90
-          CHECK_RUNS_URL: ${{ github.api_url }}/repos/${{ github.repository }}/commits/${{ github.event.pull_request.head.sha || github.sha }}/check-runs?filter=latest&per_page=100
+      # One step per listed name, so a name that never shows up fails on its own (a single check-regexp
+      # would let it through while another name matches). success, skipped and neutral
+      # pass, as for GitHub's own required checks. shortcut: three names at most (aha-moment-recorder lists three); the first step
+      # fails a longer list, add a step then.
+      - name: project checks fit the wait steps
+        if: github.event_name == 'pull_request' && fromJSON(vars.GG_PROJECT_CHECKS || '[]')[3] != null
         run: |
-          python3 - <<'PY'
-          import json, os, sys, time, urllib.error, urllib.request
-
-          names = set(json.loads(os.environ["PROJECT_CHECKS"]))
-          passing = {"success", "neutral", "skipped"}  # what GitHub accepts for a required check
-          request = urllib.request.Request(os.environ["CHECK_RUNS_URL"], headers={
-              "Accept": "application/vnd.github+json", "Authorization": f"Bearer {os.environ['GH_TOKEN']}"})
-          deadline = time.monotonic() + int(os.environ["WAIT_MINUTES"]) * 60
-          while True:
-              # shortcut: reads the first 100 check runs of the commit and no legacy commit statuses;
-              # page through them / read statuses if a listed check ever lives there
-              try:
-                  with urllib.request.urlopen(request, timeout=30) as response:  # nosemgrep: python.lang.security.audit.dynamic-urllib-use-detected.dynamic-urllib-use-detected
-                      runs = [run for run in json.load(response)["check_runs"] if run["name"] in names]
-              except urllib.error.HTTPError as error:
-                  if error.code == 403:
-                      sys.exit("Cannot read this commit's checks: the caller workflow must grant `checks: read`.")
-                  raise
-              # Two workflows can have a job with the same name: every run of a listed name must pass.
-              failed = sorted({(run["name"], run["conclusion"]) for run in runs
-                               if run["status"] == "completed" and run["conclusion"] not in passing})
-              if failed:
-                  sys.exit(f"Project checks did not pass: {failed}")
-              done = {run["name"] for run in runs if run["status"] == "completed"}
-              waiting = sorted((names - done) | {run["name"] for run in runs if run["status"] != "completed"})
-              if not waiting:
-                  print(f"Project checks passed: {sorted(names)}")
-                  break
-              if time.monotonic() > deadline:
-                  sys.exit(f"Project checks never finished: {waiting}")
-              print(f"Waiting for {waiting}", flush=True)
-              time.sleep(20)
-          PY
+          echo "::error::GG_PROJECT_CHECKS lists more than three checks; add a wait step to the shared CI."
+          exit 1
+      - name: wait for ${{ fromJSON(vars.GG_PROJECT_CHECKS || '[]')[0] }}
+        if: github.event_name == 'pull_request' && fromJSON(vars.GG_PROJECT_CHECKS || '[]')[0] != null
+        timeout-minutes: 90 # jobsalvo-dev's tests have taken up to 76 minutes; its own timeout is 90
+        uses: lewagon/wait-on-check-action@369769072fe522a3a8a85c03c96af1e5242a1994 # v1.9.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          check-name: ${{ fromJSON(vars.GG_PROJECT_CHECKS)[0] }}
+          repo-token: ${{ github.token }}
+          wait-for-duplicates: true # two workflows with a job of the same name: every run must pass
+          allowed-conclusions: success,skipped,neutral
+          wait-interval: 20
+          checks-discovery-timeout: 300
+      - name: wait for ${{ fromJSON(vars.GG_PROJECT_CHECKS || '[]')[1] }}
+        if: github.event_name == 'pull_request' && fromJSON(vars.GG_PROJECT_CHECKS || '[]')[1] != null
+        timeout-minutes: 90 # jobsalvo-dev's tests have taken up to 76 minutes; its own timeout is 90
+        uses: lewagon/wait-on-check-action@369769072fe522a3a8a85c03c96af1e5242a1994 # v1.9.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          check-name: ${{ fromJSON(vars.GG_PROJECT_CHECKS)[1] }}
+          repo-token: ${{ github.token }}
+          wait-for-duplicates: true # two workflows with a job of the same name: every run must pass
+          allowed-conclusions: success,skipped,neutral
+          wait-interval: 20
+          checks-discovery-timeout: 300
+      - name: wait for ${{ fromJSON(vars.GG_PROJECT_CHECKS || '[]')[2] }}
+        if: github.event_name == 'pull_request' && fromJSON(vars.GG_PROJECT_CHECKS || '[]')[2] != null
+        timeout-minutes: 90 # jobsalvo-dev's tests have taken up to 76 minutes; its own timeout is 90
+        uses: lewagon/wait-on-check-action@369769072fe522a3a8a85c03c96af1e5242a1994 # v1.9.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          check-name: ${{ fromJSON(vars.GG_PROJECT_CHECKS)[2] }}
+          repo-token: ${{ github.token }}
+          wait-for-duplicates: true # two workflows with a job of the same name: every run must pass
+          allowed-conclusions: success,skipped,neutral
+          wait-interval: 20
+          checks-discovery-timeout: 300
 
   # Warn-only checks on the code a PR changes. A separate job (not in the required
   # "ci / ci" context), so a slow or broken check can never fail or time out the

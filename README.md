@@ -13,7 +13,7 @@ and the shared CI reusable workflow `.github/workflows/ci.yml`
 每個 repo 只有一個必過檢查 `ci / ci`。有些 repo 另外跑自己的測試（例如 NewsLoop 的 `unittest`），要擋的那幾個名稱列在 `GongYuanCaiJi/repo-baseline` 的 `required-checks.tf`，Terraform 寫進該 repo 的 Actions 變數 `GG_PROJECT_CHECKS`。在 PR 上，`ci / ci` 最後幾步用現成的 [lewagon/wait-on-check-action](https://github.com/lewagon/wait-on-check-action) 一個名稱一步地等這些檢查跑完：
 
 - 任何一個沒過，`ci / ci` 就失敗。每個名稱只看最新的那一筆：檢查名稱要取成不重複（GitHub 官方也這樣要求），兩個同名的檢查只會看比較晚開始的那個。
-- 跟 GitHub 的必過檢查一樣，`skipped`、`neutral` 算過。
+- 每一項都必須是 `success`。`skipped`、`neutral`、失敗或取消都不算通過。推廣採 GitHub 共用工作流版本標籤：合併進 `main` 前先把原 `main` 標為 `v1`、把嚴格版標為 `v2`，試辦專案先改指 `@v2` 驗證，不影響仍跟隨 `@main`／`@v1` 的既有專案；全數確認相容後再合併進 `main`。
 - 清單上的名稱 5 分鐘內都沒出現，那一步（步驟名稱就是那個名稱）失敗，清單寫錯不會被放行。
 - 每個名稱最多等 90 分鐘（jobsalvo-dev 的測試最久跑過 76 分鐘，它自己的上限是 90 分鐘）。
 - 清單最多三個名稱（aha-moment-recorder 有三個）；超過時 `ci / ci` 會失敗，要在共用 CI 多加一步。

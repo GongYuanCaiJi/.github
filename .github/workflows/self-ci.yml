@@ -12,6 +12,13 @@ permissions:
   contents: read
   pull-requests: read # gitleaks in the shared CI lists the PR commits
 jobs:
+  project-policy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: ruby test/project-checks.rb
   ci:
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     uses: ./.github/workflows/ci.yml

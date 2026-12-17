@@ -7,19 +7,3 @@ and the shared CI reusable workflow `.github/workflows/ci.yml`
 ## 草稿 PR 不跑共用 CI
 
 呼叫共用 CI 的那個工作要自己加 `if: github.event_name != 'pull_request' || !github.event.pull_request.draft`，並讓 `pull_request` 的 `types` 含 `ready_for_review`。判斷不能放在這個共用 workflow 裡：GitHub 把「被條件跳過的工作」記成成功，草稿期間會留下一筆成功的 `ci / ci`，設了必過的 repo 轉正式後可以在真 CI 開始前合併。放在呼叫端，草稿期間只留下名為 `ci` 的跳過紀錄，必過的 `ci / ci` 維持等待中。`GongYuanCaiJi/repo-baseline` 的每日對帳會替沒有這行的呼叫檔開草稿 PR。
-
-## 共用 CI 的提醒型檢查
-
-PR 上多一個獨立的 job `ci / advisory`（不在 main 的必過檢查裡，所以不會擋合併、也不會拖垮 `ci / ci`）。它只看 PR 改到的程式，用 [reviewdog](https://github.com/reviewdog/reviewdog) 把結果過濾到 PR 改到的地方，以警告註解標在 PR 的「Files changed」和檢查頁。
-
-| 檢查 | 工具 | 範圍 |
-|---|---|---|
-| 型別檢查 | Python 用 mypy、TypeScript 用 tsc | PR 改到的檔案（有 `pyproject.toml` / `tsconfig.json` 才跑） |
-| mutation testing（把程式改壞一處，看測試抓不抓得到） | Python 用 mutmut、JS/TS 用 Stryker | 只跑 PR 改到的檔案，只標改到的行（有測試、`tests: true` 才跑） |
-
-呼叫端用 `typecheck: false`、`mutation: false` 可個別關掉。
-
-注意：
-- 型別檢查標的是「PR 改到的檔案」裡的所有錯誤，包含那個檔案原本就有的；反過來，改了函式簽名而讓沒改到的呼叫端出錯，不會被標。
-- GitHub 每個步驟最多顯示 10 則警告註解，超過的會被截掉。
-- 工具版本（mypy、mutmut、Stryker、reviewdog、semgrep）寫在 workflow 裡，Dependabot 不會更新，要手動升。

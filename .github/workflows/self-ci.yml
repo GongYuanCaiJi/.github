@@ -15,3 +15,13 @@ jobs:
   ci:
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     uses: ./.github/workflows/ci.yml
+
+  all-green:
+    if: always() && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
+    needs: [ci]
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - uses: re-actors/alls-green@b5b5b37504aa4183270bd3d855c52a67f212be35 # v1.3.0
+        with:
+          jobs: ${{ toJSON(needs) }}

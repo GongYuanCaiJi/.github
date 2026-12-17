@@ -6,7 +6,7 @@
 # Callers skip draft PRs themselves (the `if` above, plus ready_for_review in their pull_request types).
 # The skip must be on the caller's job: a job skipped inside this workflow still reports `ci / ci` as
 # success, which satisfies a required check. A skipped caller job reports only its own name, `ci`.
-# Python / Node steps turn on by themselves when pyproject.toml / package.json exist.
+# Python / Node steps turn on by themselves when pyproject.toml / package.json / tsconfig.json exist.
 name: ci
 
 on:
@@ -71,13 +71,30 @@ jobs:
         if: inputs.tests && hashFiles('pyproject.toml') != '' && hashFiles('tests/**') != ''
         run: uv run pytest -q
 
+      # Type-check Python (mypy), matching mainstream CI (e.g. pallets/flask, encode/httpx).
+      # Existing codebases configure gradual adoption in pyproject.toml [tool.mypy].
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: hashFiles('pyproject.toml') != '' && hashFiles('**/*.py', '**/*.pyi') != ''
+        with:
+          path: .mypy_cache
+          key: mypy-${{ runner.os }}-${{ hashFiles('pyproject.toml', 'uv.lock') }}
+          restore-keys: |
+            mypy-${{ runner.os }}-
+      - name: mypy
+        if: hashFiles('pyproject.toml') != '' && hashFiles('**/*.py', '**/*.pyi') != ''
+        run: uv run --frozen --with mypy==2.4.1 mypy .
+
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
-        if: inputs.tests && hashFiles('package.json') != ''
+        if: hashFiles('package.json') != '' && (inputs.tests || hashFiles('tsconfig.json') != '')
         with:
           node-version: lts/*
           cache: npm
-      - name: npm
+      - name: npm ci
+        if: hashFiles('package.json') != '' && (inputs.tests || hashFiles('tsconfig.json') != '')
+        run: npm ci
+      - name: npm test
         if: inputs.tests && hashFiles('package.json') != ''
-        run: |
-          npm ci
-          npm test --if-present
+        run: npm test --if-present
+      - name: tsc
+        if: hashFiles('package.json') != '' && hashFiles('tsconfig.json') != ''
+        run: npx --no-install tsc --noEmit

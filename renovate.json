@@ -12,13 +12,6 @@
     },
     {
       "customType": "regex",
-      "description": "Stryker pinned in the shared CI",
-      "managerFilePatterns": ["/^\\.github/workflows/ci\\.yml$/"],
-      "matchStrings": ["(?<depName>@stryker-mutator/core)@(?<currentValue>\\d[\\w.]*)"],
-      "datasourceTemplate": "npm"
-    },
-    {
-      "customType": "regex",
       "description": "uv version passed to astral-sh/setup-uv",
       "managerFilePatterns": ["/^\\.github/workflows/ci\\.yml$/"],
       "matchStrings": ["version: \"(?<currentValue>\\d[\\w.]*)\" # pinned"],

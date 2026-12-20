@@ -7,7 +7,7 @@
       "customType": "regex",
       "description": "Python tools pinned in the shared CI (pkg@x or pkg==x)",
       "managerFilePatterns": ["/^\\.github/workflows/ci\\.yml$/"],
-      "matchStrings": ["(?<depName>pre-commit|semgrep|mypy)(?:==|@)(?<currentValue>\\d[\\w.]*)"],
+      "matchStrings": ["(?<depName>pre-commit|semgrep|mypy|pytest-cov|diff-cover)(?:==|@)(?<currentValue>\\d[\\w.]*)"],
       "datasourceTemplate": "pypi"
     },
     {

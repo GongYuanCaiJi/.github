@@ -14,3 +14,15 @@ and the shared CI reusable workflow `.github/workflows/ci.yml`
 
 - **Python**：存在 `pyproject.toml` 且有 `.py` / `.pyi` 檔時，執行 `uv run --frozen --with mypy==2.4.1 mypy .`（並快取 `.mypy_cache`）。既有專案若需分批補齊型別，依 [mypy 官方 existing codebase 指南](https://mypy.readthedocs.io/en/stable/existing_code.html) 在 `pyproject.toml` 的 `[tool.mypy]` 設定。
 - **TypeScript**：存在 `package.json` 與 `tsconfig.json` 時，執行 `npx --no-install tsc --noEmit`（需在 `devDependencies` 安裝 `typescript`）。
+
+## 改到的行要有測試（擋合併）
+
+存在 `pyproject.toml` 和 `tests/` 時，共用 CI 用 [pytest-cov](https://pytest-cov.readthedocs.io/en/latest/) 跑測試並量覆蓋率（測試有沒有跑到那一行）。PR 再用 [diff-cover](https://github.com/Bachmann1234/diff_cover) 只算改到的行，低於 80% 就擋。只改文件的 PR 沒有可量的行，會通過。
+
+repo 沒有自己的 coverage 設定時，CI 給這份：
+
+- [`source = .`](https://coverage.readthedocs.io/en/latest/source.html)：沒有任何測試 import 的檔案也算進去。
+- [`include_namespace_packages = true`](https://coverage.readthedocs.io/en/latest/config.html#report-include-namespace-packages)：沒有 `__init__.py` 的資料夾也算。
+- [`patch = subprocess`](https://coverage.readthedocs.io/en/latest/subprocess.html)：測試另外開的程式也量得到。
+
+repo 一旦有自己的 coverage 設定（`.coveragerc`，或 `pyproject.toml`／`setup.cfg`／`tox.ini` 裡的 coverage 段落），CI 只用 repo 的，上面三項要自己寫進去。

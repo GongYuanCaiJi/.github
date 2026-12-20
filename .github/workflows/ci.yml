@@ -67,9 +67,24 @@ jobs:
       - name: uv sync
         if: inputs.tests && hashFiles('pyproject.toml') != ''
         run: uv sync --frozen
+      # coverage.py official settings: `source` also reports files no test imports, `patch = subprocess`
+      # measures child processes. A repo with its own coverage config keeps it (--cov-config would replace it).
       - name: pytest
         if: inputs.tests && hashFiles('pyproject.toml') != '' && hashFiles('tests/**') != ''
-        run: uv run pytest -q
+        run: |
+          cfg=()
+          if [ ! -f .coveragerc ] && ! grep -qsE '^\[(tool\.)?coverage[].:]' pyproject.toml setup.cfg tox.ini; then
+            printf '%s\n' '[run]' 'source = .' 'omit = */.venv/*' 'patch = subprocess' \
+              '[report]' 'include_namespace_packages = true' > "$RUNNER_TEMP/coveragerc"
+            cfg=(--cov-config="$RUNNER_TEMP/coveragerc")
+          fi
+          uv run --frozen --with pytest-cov==7.1.0 pytest -q --cov --cov-report=xml "${cfg[@]}"
+      # Only the lines the PR changes count; diff-cover passes a diff with no measured lines.
+      - name: diff-cover
+        if: github.event_name == 'pull_request' && inputs.tests && hashFiles('pyproject.toml') != '' && hashFiles('tests/**') != ''
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: uvx diff-cover@12.0.0 coverage.xml --compare-branch="origin/$BASE_REF" --fail-under=80
 
       # Type-check Python (mypy), matching mainstream CI (e.g. pallets/flask, encode/httpx).
       # Existing codebases configure gradual adoption in pyproject.toml [tool.mypy].

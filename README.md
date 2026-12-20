@@ -14,3 +14,9 @@ and the shared CI reusable workflow `.github/workflows/ci.yml`
 
 - **Python**：存在 `pyproject.toml` 且有 `.py` / `.pyi` 檔時，執行 `uv run --frozen --with mypy==2.4.1 mypy .`（並快取 `.mypy_cache`）。既有專案若需分批補齊型別，依 [mypy 官方 existing codebase 指南](https://mypy.readthedocs.io/en/stable/existing_code.html) 在 `pyproject.toml` 的 `[tool.mypy]` 設定。
 - **TypeScript**：存在 `package.json` 與 `tsconfig.json` 時，執行 `npx --no-install tsc --noEmit`（需在 `devDependencies` 安裝 `typescript`）。
+
+## 改到的行要有測試（擋合併）
+
+存在 `pyproject.toml` 和 `tests/` 時，共用 CI 用 [pytest-cov](https://pytest-cov.readthedocs.io/en/latest/) 跑測試並量覆蓋率（測試有沒有跑到那一行）。PR 再用 [diff-cover](https://github.com/Bachmann1234/diff_cover) 只算改到的行，低於 80% 就擋。`tests/` 資料夾和 `conftest.py` 不算進 80%。只改文件的 PR 沒有可量的行，會通過。呼叫檔設 `tests: false`（repo 自己跑測試）時，這一道整個不跑。
+
+量哪些檔、怎麼量，CI 只讀 repo 自己的 [coverage 設定](https://coverage.readthedocs.io/en/latest/config.html)。新 repo 由 `GongYuanCaiJi/repo-template` 給 `.coveragerc`；沒有設定的舊 repo，沒被任何測試 import 的新檔不會算到，測試另外開的程式也量不到，照範本說明補上。repo 自己設的整體門檻（`fail_under`）照常生效。

@@ -67,9 +67,20 @@ jobs:
       - name: uv sync
         if: inputs.tests && hashFiles('pyproject.toml') != ''
         run: uv sync --frozen
+      # Coverage settings (source, patch = subprocess, ...) belong to the repo's own coverage config.
       - name: pytest
         if: inputs.tests && hashFiles('pyproject.toml') != '' && hashFiles('tests/**') != ''
-        run: uv run pytest -q
+        run: uv run --frozen --with pytest-cov==7.1.0 pytest -q --cov --cov-report=xml:coverage.xml
+      # Only the product lines the PR changes count (tests/ and conftest.py are excluded);
+      # diff-cover passes a diff with no measured lines.
+      - name: diff-cover
+        if: github.event_name == 'pull_request' && inputs.tests && hashFiles('pyproject.toml') != '' && hashFiles('tests/**') != ''
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: >-
+          uvx diff-cover@12.0.0 coverage.xml --compare-branch="origin/$BASE_REF" --fail-under=80
+          --ignore-staged --ignore-unstaged
+          --exclude 'tests/*' '*/tests/*' conftest.py
 
       # Type-check Python (mypy), matching mainstream CI (e.g. pallets/flask, encode/httpx).
       # Existing codebases configure gradual adoption in pyproject.toml [tool.mypy].

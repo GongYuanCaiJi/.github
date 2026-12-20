@@ -67,27 +67,20 @@ jobs:
       - name: uv sync
         if: inputs.tests && hashFiles('pyproject.toml') != ''
         run: uv sync --frozen
-      # `--cov=.` also reports files no test imports; `patch = subprocess` (coverage.py official setting)
-      # measures child processes. A repo with its own coverage config keeps it (--cov-config would replace it).
-      # --cov-fail-under=0: only diff-cover gates here, not a whole-repo threshold.
+      # Coverage settings (source, patch = subprocess, ...) belong to the repo's own coverage config.
       - name: pytest
         if: inputs.tests && hashFiles('pyproject.toml') != '' && hashFiles('tests/**') != ''
-        run: |
-          cfg=()
-          if [ ! -f .coveragerc ] && [ ! -f .coveragerc.toml ] &&
-             ! grep -qsE '^[[:space:]]*\[(tool\.)?coverage[].:]' pyproject.toml setup.cfg tox.ini; then
-            printf '%s\n' '[run]' 'omit = */.venv/*' 'patch = subprocess' \
-              '[report]' 'include_namespace_packages = true' > "$RUNNER_TEMP/coveragerc"
-            cfg=(--cov-config="$RUNNER_TEMP/coveragerc")
-          fi
-          uv run --frozen --with pytest-cov==7.1.0 pytest -q --cov=. --cov-report=xml:coverage.xml \
-            --cov-fail-under=0 "${cfg[@]}"
-      # Only the lines the PR changes count; diff-cover passes a diff with no measured lines.
+        run: uv run --frozen --with pytest-cov==7.1.0 pytest -q --cov --cov-report=xml:coverage.xml
+      # Only the product lines the PR changes count (test files are excluded);
+      # diff-cover passes a diff with no measured lines.
       - name: diff-cover
         if: github.event_name == 'pull_request' && inputs.tests && hashFiles('pyproject.toml') != '' && hashFiles('tests/**') != ''
         env:
           BASE_REF: ${{ github.base_ref }}
-        run: uvx diff-cover@12.0.0 coverage.xml --compare-branch="origin/$BASE_REF" --fail-under=80 --ignore-staged --ignore-unstaged
+        run: >-
+          uvx diff-cover@12.0.0 coverage.xml --compare-branch="origin/$BASE_REF" --fail-under=80
+          --ignore-staged --ignore-unstaged
+          --exclude 'tests/*' '*/tests/*' 'test_*.py' '*_test.py' conftest.py
 
       # Type-check Python (mypy), matching mainstream CI (e.g. pallets/flask, encode/httpx).
       # Existing codebases configure gradual adoption in pyproject.toml [tool.mypy].

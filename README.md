@@ -19,10 +19,11 @@ and the shared CI reusable workflow `.github/workflows/ci.yml`
 
 存在 `pyproject.toml` 和 `tests/` 時，共用 CI 用 [pytest-cov](https://pytest-cov.readthedocs.io/en/latest/) 跑測試並量覆蓋率（測試有沒有跑到那一行）。PR 再用 [diff-cover](https://github.com/Bachmann1234/diff_cover) 只算改到的行，低於 80% 就擋。只改文件的 PR 沒有可量的行，會通過。
 
-repo 沒有自己的 coverage 設定時，CI 給這份：
+沒有任何測試 import 的檔案也算進去（`--cov=.`）。整個 repo 的覆蓋率門檻（`fail_under`、`--cov-fail-under`）在這一步不生效，只看改到的行；要擋整體門檻就在 repo 自己的工作跑。
 
-- [`source = .`](https://coverage.readthedocs.io/en/latest/source.html)：沒有任何測試 import 的檔案也算進去。
-- [`include_namespace_packages = true`](https://coverage.readthedocs.io/en/latest/config.html#report-include-namespace-packages)：沒有 `__init__.py` 的資料夾也算。
+repo 沒有自己的 coverage 設定時，CI 另外給這兩項：
+
 - [`patch = subprocess`](https://coverage.readthedocs.io/en/latest/subprocess.html)：測試另外開的程式也量得到。
+- [`include_namespace_packages = true`](https://coverage.readthedocs.io/en/latest/config.html#report-include-namespace-packages)：沒有 `__init__.py` 的資料夾也算。
 
-repo 一旦有自己的 coverage 設定（`.coveragerc`，或 `pyproject.toml`／`setup.cfg`／`tox.ini` 裡的 coverage 段落），CI 只用 repo 的，上面三項要自己寫進去。
+repo 一旦有自己的 coverage 設定（`.coveragerc`、`.coveragerc.toml`，或 `pyproject.toml`／`setup.cfg`／`tox.ini` 裡的 coverage 段落），CI 只讀 repo 的，上面兩項要自己寫進去。

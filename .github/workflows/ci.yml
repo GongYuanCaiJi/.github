@@ -20,6 +20,10 @@ on:
         description: Install dependencies and run the repo's tests (false when the repo runs its own test job)
         type: boolean
         default: true
+      parallel-tests:
+        description: Run pytest on several CPUs at once (pytest-xdist). repo-template turns it on for new Python repos
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -72,7 +76,9 @@ jobs:
       # Coverage settings (source, patch = subprocess, ...) belong to the repo's own coverage config.
       - name: pytest
         if: inputs.tests && hashFiles('pyproject.toml') != '' && hashFiles('tests/**') != ''
-        run: uv run --frozen --with pytest-cov==7.1.0 pytest -q --cov --cov-report=xml:coverage.xml
+        run: >-
+          uv run --frozen --with pytest-cov==7.1.0 ${{ inputs.parallel-tests && '--with pytest-xdist==3.9.0' || '' }}
+          pytest -q ${{ inputs.parallel-tests && '-n auto' || '' }} --cov --cov-report=xml:coverage.xml
       # Only the product lines the PR changes count (tests/ and conftest.py are excluded);
       # diff-cover passes a diff with no measured lines.
       - name: diff-cover

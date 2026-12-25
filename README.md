@@ -20,3 +20,11 @@ and the shared CI reusable workflow `.github/workflows/ci.yml`
 存在 `pyproject.toml` 和 `tests/` 時，共用 CI 用 [pytest-cov](https://pytest-cov.readthedocs.io/en/latest/) 跑測試並量覆蓋率（測試有沒有跑到那一行）。PR 再用 [diff-cover](https://github.com/Bachmann1234/diff_cover) 只算改到的行，低於 80% 就擋。`tests/` 資料夾和 `conftest.py` 不算進 80%。只改文件的 PR 沒有可量的行，會通過。呼叫檔設 `tests: false`（repo 自己跑測試）時，這一道整個不跑。
 
 量哪些檔、怎麼量，CI 只讀 repo 自己的 [coverage 設定](https://coverage.readthedocs.io/en/latest/config.html)。新 repo 由 `GongYuanCaiJi/repo-template` 給 `.coveragerc`；沒有設定的舊 repo，沒被任何測試 import 的新檔不會算到，測試另外開的程式也量不到，照範本說明補上。repo 自己設的整體門檻（`fail_under`）照常生效。
+
+## 測試同時跑
+
+呼叫檔設 `parallel-tests: true`，共用 CI 用 [pytest-xdist](https://pytest-xdist.readthedocs.io/) 把測試分給多個處理器同時跑。預設關，舊 repo 不受影響；新的 Python repo 由 `GongYuanCaiJi/repo-template` 預設打開。
+
+## x99 上的工具只下載一次
+
+x99 的 runner 把 uv、pre-commit 和 action 的下載留在主機上共用（設定在 dotfiles 的 `dot_config/x99-runner/`），所以 pre-commit 那步的 GitHub 快取只在 GitHub 的主機上用。

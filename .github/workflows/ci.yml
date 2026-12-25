@@ -41,9 +41,10 @@ jobs:
         with:
           version: "0.13.13" # pinned; Renovate bumps it (see renovate.json)
 
-      # pre-commit docs: cache the hook environments, keyed on the config
+      # pre-commit docs: cache the hook environments, keyed on the config.
+      # x99 runners keep them on the host instead (PRE_COMMIT_HOME, dotfiles dot_config/x99-runner/runners.yaml.tmpl)
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        if: hashFiles('.pre-commit-config.yaml') != ''
+        if: runner.environment == 'github-hosted' && hashFiles('.pre-commit-config.yaml') != ''
         with:
           path: ~/.cache/pre-commit
           key: pre-commit-${{ runner.os }}-${{ hashFiles('.pre-commit-config.yaml') }}
@@ -56,6 +57,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITLEAKS_ENABLE_COMMENTS: false
+          GITLEAKS_ENABLE_UPLOAD_ARTIFACT: false # the log and the job summary already list every finding
 
       # SAST (Semgrep CE). PRs are diff-aware (--baseline-commit) and block findings the PR introduces.
       - name: semgrep

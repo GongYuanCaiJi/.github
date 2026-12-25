@@ -80,13 +80,12 @@ jobs:
       - name: uv sync
         if: inputs.tests && hashFiles('pyproject.toml') != ''
         run: uv sync --frozen
-      # 16 workers at most: x99 has 44 threads, and more workers only add start-up time (4 s on a tiny suite, no gain on 258 tests).
       # Coverage settings (source, patch = subprocess, ...) belong to the repo's own coverage config.
       - name: pytest
         if: inputs.tests && hashFiles('pyproject.toml') != '' && hashFiles('tests/**') != ''
         run: >-
           uv run --frozen --with pytest-cov==7.1.0 ${{ inputs.parallel-tests && '--with pytest-xdist==3.9.0' || '' }}
-          pytest -q ${{ inputs.parallel-tests && '-n auto --maxprocesses=16' || '' }} --cov --cov-report=xml:coverage.xml
+          pytest -q ${{ inputs.parallel-tests && '-n auto' || '' }} --cov --cov-report=xml:coverage.xml
       # Only the product lines the PR changes count (tests/ and conftest.py are excluded);
       # diff-cover passes a diff with no measured lines.
       - name: diff-cover

@@ -23,7 +23,7 @@ and the shared CI reusable workflow `.github/workflows/ci.yml`
 
 ## 測試同時跑
 
-呼叫檔設 `parallel-tests: true`，共用 CI 用 [pytest-xdist](https://pytest-xdist.readthedocs.io/) 把測試分給多個處理器同時跑，最多 16 份。預設關，舊 repo 不受影響；新的 Python repo 由 `GongYuanCaiJi/repo-template` 預設打開。
+呼叫檔設 `parallel-tests: true`，共用 CI 用 [pytest-xdist](https://pytest-xdist.readthedocs.io/) 把測試分給多個處理器同時跑。預設關，舊 repo 不受影響；新的 Python repo 由 `GongYuanCaiJi/repo-template` 預設打開。
 
 ## x99 上的工具只下載一次
 

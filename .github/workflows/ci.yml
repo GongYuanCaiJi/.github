@@ -20,6 +20,10 @@ on:
         description: Install dependencies and run the repo's tests (false when the repo runs its own test job)
         type: boolean
         default: true
+      parallel-tests:
+        description: Run pytest on several CPUs at once (pytest-xdist). repo-template turns it on for new Python repos
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -37,13 +41,21 @@ jobs:
           fetch-depth: 0 # gitleaks scans the pushed commits
           persist-credentials: false
 
+      # x99 runners mount a host directory at /cache (dotfiles dot_config/x99-runner/runners.yaml.tmpl): tools
+      # downloaded once stay there for every repo. Both tools lock their own cache. No /cache = nothing changes.
+      - name: shared tool cache
+        run: |
+          if [ -w /cache ]; then
+            printf '%s\n' UV_CACHE_DIR=/cache/uv UV_PYTHON_CACHE_DIR=/cache/uv/python-downloads UV_LINK_MODE=copy PRE_COMMIT_HOME=/cache/pre-commit >> "$GITHUB_ENV"
+          fi
+
       - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
         with:
           version: "0.13.13" # pinned; Renovate bumps it (see renovate.json)
 
       # pre-commit docs: cache the hook environments, keyed on the config
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        if: hashFiles('.pre-commit-config.yaml') != ''
+        if: env.PRE_COMMIT_HOME == '' && hashFiles('.pre-commit-config.yaml') != ''
         with:
           path: ~/.cache/pre-commit
           key: pre-commit-${{ runner.os }}-${{ hashFiles('.pre-commit-config.yaml') }}
@@ -56,6 +68,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITLEAKS_ENABLE_COMMENTS: false
+          GITLEAKS_ENABLE_UPLOAD_ARTIFACT: false # the log and the job summary already list every finding
 
       # SAST (Semgrep CE). PRs are diff-aware (--baseline-commit) and block findings the PR introduces.
       - name: semgrep
@@ -70,7 +83,11 @@ jobs:
       # Coverage settings (source, patch = subprocess, ...) belong to the repo's own coverage config.
       - name: pytest
         if: inputs.tests && hashFiles('pyproject.toml') != '' && hashFiles('tests/**') != ''
-        run: uv run --frozen --with pytest-cov==7.1.0 pytest -q --cov --cov-report=xml:coverage.xml
+        env:
+          PARALLEL: ${{ inputs.parallel-tests }}
+        run: |
+          if [ "$PARALLEL" = true ]; then set -- --with pytest-xdist==3.9.0 pytest -n auto; else set -- pytest; fi
+          uv run --frozen --with pytest-cov==7.1.0 "$@" -q --cov --cov-report=xml:coverage.xml
       # Only the product lines the PR changes count (tests/ and conftest.py are excluded);
       # diff-cover passes a diff with no measured lines.
       - name: diff-cover

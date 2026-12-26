@@ -16,6 +16,8 @@ jobs:
     uses: GongYuanCaiJi/.github/.github/workflows/ci.yml@main
 
   all-green:
+    # Other name on drafts: GitHub counts a skipped check as passed, so the same name lets a PR merge untested right after "Ready"
+    name: ${{ github.event.pull_request.draft && 'all-green (draft)' || 'all-green' }}
     if: always() && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
     needs: [ci]
     runs-on: ubuntu-latest

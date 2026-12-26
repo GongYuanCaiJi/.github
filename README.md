@@ -27,4 +27,4 @@ and the shared CI reusable workflow `.github/workflows/ci.yml`
 
 ## x99 上的工具只下載一次
 
-x99 的 runner 有一個放在主機上的資料夾 `/cache`。共用 CI 看到它，就把 uv 和 pre-commit 下載的工具放在那裡，所有 repo 共用；沒有這個資料夾時照舊用 GitHub 的快取。
+x99 的 runner 有一個放在主機上的資料夾 `/cache`。共用 CI 看到它，就把 uv 和 pre-commit 下載的工具(含 Python 本身)放在那裡，所有 repo 共用；沒有這個資料夾時照舊用 GitHub 的快取。

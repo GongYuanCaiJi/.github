@@ -46,7 +46,7 @@ jobs:
       - name: shared tool cache
         run: |
           if [ -w /cache ]; then
-            printf '%s\n' UV_CACHE_DIR=/cache/uv UV_LINK_MODE=copy PRE_COMMIT_HOME=/cache/pre-commit >> "$GITHUB_ENV"
+            printf '%s\n' UV_CACHE_DIR=/cache/uv UV_PYTHON_CACHE_DIR=/cache/uv/python-downloads UV_LINK_MODE=copy PRE_COMMIT_HOME=/cache/pre-commit >> "$GITHUB_ENV"
           fi
 
       - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
@@ -84,8 +84,9 @@ jobs:
       - name: pytest
         if: inputs.tests && hashFiles('pyproject.toml') != '' && hashFiles('tests/**') != ''
         run: >-
-          uv run --frozen --with pytest-cov==7.1.0 ${{ inputs.parallel-tests && '--with pytest-xdist==3.9.0' || '' }}
-          pytest -q ${{ inputs.parallel-tests && '-n auto' || '' }} --cov --cov-report=xml:coverage.xml
+          uv run --frozen --with pytest-cov==7.1.0
+          ${{ inputs.parallel-tests && '--with pytest-xdist==3.9.0 pytest -n auto' || 'pytest' }}
+          -q --cov --cov-report=xml:coverage.xml
       # Only the product lines the PR changes count (tests/ and conftest.py are excluded);
       # diff-cover passes a diff with no measured lines.
       - name: diff-cover

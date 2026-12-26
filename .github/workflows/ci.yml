@@ -83,10 +83,11 @@ jobs:
       # Coverage settings (source, patch = subprocess, ...) belong to the repo's own coverage config.
       - name: pytest
         if: inputs.tests && hashFiles('pyproject.toml') != '' && hashFiles('tests/**') != ''
-        run: >-
-          uv run --frozen --with pytest-cov==7.1.0
-          ${{ inputs.parallel-tests && '--with pytest-xdist==3.9.0 pytest -n auto' || 'pytest' }}
-          -q --cov --cov-report=xml:coverage.xml
+        env:
+          PARALLEL: ${{ inputs.parallel-tests }}
+        run: |
+          if [ "$PARALLEL" = true ]; then set -- --with pytest-xdist==3.9.0 pytest -n auto; else set -- pytest; fi
+          uv run --frozen --with pytest-cov==7.1.0 "$@" -q --cov --cov-report=xml:coverage.xml
       # Only the product lines the PR changes count (tests/ and conftest.py are excluded);
       # diff-cover passes a diff with no measured lines.
       - name: diff-cover
